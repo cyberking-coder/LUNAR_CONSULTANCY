@@ -2,19 +2,21 @@
 import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { q, qWrite, useData } from "@/components/hooks";
+import { MaterialTag, useMaterials } from "@/components/materials";
 import { useProfile } from "@/components/providers";
 import { TrackingTab } from "@/components/tracking-tab";
-import { Badge, Banner, Button, Confirm, Empty, Field, Form, Input, MaterialTag, Modal, NumberInput, PageShell, Plate, Select, Tabs, Waiting } from "@/components/ui";
+import { Badge, Banner, Button, Confirm, Empty, Field, Form, Input, Modal, NumberInput, PageShell, Plate, Select, Tabs, Waiting } from "@/components/ui";
 import { normalizePlate, vehicleAlerts, vehicleLevel } from "@/lib/domain";
 import { fmtDate, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
-import { MATERIALS, type Vehicle } from "@/lib/types";
+import type { Vehicle } from "@/lib/types";
 
 const inDays = (d: number) => (d < 0 ? `expired ${-d} ${d === -1 ? "day" : "days"} ago` : d === 0 ? "expires today" : d > 60 ? `in ${n1(d / 30.4)} months` : `in ${d} ${d === 1 ? "day" : "days"}`);
 const RANK = { critical: 0, warning: 1, unknown: 2, ok: 3 };
 
 export default function VehiclesPage() {
   const admin = useProfile().role === "Admin";
+  const { supply } = useMaterials();
   const [tab, setTab] = useState<"master" | "live">("master");
   const [editing, setEditing] = useState<Vehicle | "new" | null>(null);
   const [deleting, setDeleting] = useState<Vehicle | null>(null);
@@ -61,7 +63,7 @@ export default function VehiclesPage() {
         }}>
           <Field label="Number plate"><Input name="plate" required defaultValue={v?.plate} placeholder="MH 12 CT 0705" autoCapitalize="characters" /></Field>
           <Field label="Type"><Input name="type" required defaultValue={v?.type ?? "Tipper (6 wheel)"} /></Field>
-          <Field label="Default material"><Select name="default_material" defaultValue={v?.default_material} options={MATERIALS} /></Field>
+          <Field label="Default material"><Select name="default_material" defaultValue={v?.default_material} options={[...new Set([...supply, ...(v ? [v.default_material] : [])])]} /></Field>
           <Field label="Carrying capacity (brass)"><NumberInput name="capacity_brass" required min={0.1} max={50} defaultValue={v?.capacity_brass ?? 3} /></Field>
           <Field label="Mileage (km/L)"><NumberInput name="mileage_kmpl" required min={0.1} defaultValue={v?.mileage_kmpl ?? 4} /></Field>
           <Field label="Tank capacity (L)"><NumberInput name="tank_litres" required min={1} defaultValue={v?.tank_litres ?? 160} /></Field>

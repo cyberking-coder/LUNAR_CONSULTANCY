@@ -34,7 +34,7 @@ const attrs = { password, email_confirm: true, app_metadata: { role }, ...(name 
 
 const { data: existing, error: lookup } = await db.from("profiles").select("id").eq("login_id", loginId).maybeSingle();
 if (lookup) {
-  console.error(`Could not read profiles: ${lookup.message}\nHave you run supabase/schema.sql in the SQL Editor?`);
+  console.error(`Could not read profiles: ${lookup.message}\n${/api key|jwt/i.test(lookup.message) ? "Check SUPABASE_SERVICE_ROLE_KEY in .env.local: copy the service_role (secret) key from Project Settings > API." : "Have you run supabase/schema.sql in the SQL Editor?"}`);
   process.exit(1);
 }
 const { data, error } = existing

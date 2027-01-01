@@ -72,7 +72,7 @@ create table if not exists public.camera_slots (
 create index if not exists camera_slots_site_idx on public.camera_slots(site_id);
 
 create table if not exists public.material_rates (
-  material       text primary key check (material in ('Plaster Sand', 'Crush Sand', 'Metal 60mm', 'Murrum / Mud')),
+  material       text primary key check (length(trim(material)) between 1 and 60),
   rate_per_brass numeric(12,2) not null check (rate_per_brass >= 0),
   gst_percent    numeric(5,2)  not null check (gst_percent between 0 and 100)
 );
@@ -82,7 +82,7 @@ create table if not exists public.vehicles (
   plate             text not null,
   plate_key         text generated always as (regexp_replace(upper(plate), '[^A-Z0-9]', '', 'g')) stored unique,
   type              text not null default 'Tipper',
-  default_material  text not null default 'Crush Sand' check (default_material in ('Plaster Sand', 'Crush Sand', 'Metal 60mm')),
+  default_material  text not null,
   capacity_brass    numeric(6,2) not null default 3 check (capacity_brass > 0),
   mileage_kmpl      numeric(6,2) not null default 4 check (mileage_kmpl > 0),
   tank_litres       numeric(8,2) not null default 200 check (tank_litres > 0),
@@ -120,10 +120,10 @@ create table if not exists public.material_loads (
   site_id       uuid not null references public.sites(id) on delete restrict,
   vehicle_id    uuid references public.vehicles(id) on delete set null,
   plate         text not null,
-  material      text not null check (material in ('Plaster Sand', 'Crush Sand', 'Metal 60mm')),
+  material      text not null,
   brass         numeric(6,2) not null check (brass > 0),
   entry_at      timestamptz not null default now(),
-  source        text not null default 'anpr' check (source in ('anpr', 'simulator', 'gate-camera', 'seed')),
+  source        text not null default 'anpr',
   camera_id     text,
   confidence    numeric(5,4),
   is_override   boolean not null default false,
@@ -223,6 +223,54 @@ create table if not exists public.documents (
 );
 create index if not exists documents_kind_idx on public.documents(kind, created_at desc);
 
+-- Photo fingerprints that teach the gate camera what each material looks like.
+-- material null = the empty gate, so the background isn't mistaken for a load.
+create table if not exists public.material_samples (
+  id         uuid primary key default gen_random_uuid(),
+  material   text references public.material_rates(material) on update cascade on delete cascade,
+  features   jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists material_samples_idx on public.material_samples(material);
+
+-- ------------------------------------------- upgrades to older installs ----
+-- Materials are a list the Admin manages. Renaming one updates trucks and loads;
+-- a material that has been used can be hidden but not deleted.
+alter table public.material_rates add column if not exists kind text not null default 'supply' check (kind in ('supply', 'excavation'));
+alter table public.material_rates add column if not exists active boolean not null default true;
+alter table public.material_rates add column if not exists color smallint not null default 1 check (color between 1 and 8);
+alter table public.material_rates drop constraint if exists material_rates_material_check;
+alter table public.material_rates add constraint material_rates_material_check check (length(trim(material)) between 1 and 60);
+
+do $$
+begin
+  if not exists (select 1 from public.material_rates) then
+    insert into public.material_rates (material, rate_per_brass, gst_percent) values
+      ('Plaster Sand', 6500, 5), ('Crush Sand', 4800, 5), ('Metal 60mm', 3600, 5), ('Murrum / Mud', 1200, 18);
+  end if;
+  if not exists (select 1 from public.material_rates where kind = 'excavation') then
+    update public.material_rates set kind = 'excavation', color = 2 where material = 'Murrum / Mud';
+    update public.material_rates set color = 4 where material = 'Plaster Sand';
+    update public.material_rates set color = 3 where material = 'Metal 60mm';
+  end if;
+end $$;
+
+alter table public.vehicles alter column default_material drop default;
+alter table public.vehicles drop constraint if exists vehicles_default_material_check;
+alter table public.vehicles drop constraint if exists vehicles_default_material_fkey;
+alter table public.vehicles add constraint vehicles_default_material_fkey
+  foreign key (default_material) references public.material_rates(material) on update cascade on delete restrict;
+alter table public.material_loads drop constraint if exists material_loads_material_check;
+alter table public.material_loads drop constraint if exists material_loads_material_fkey;
+alter table public.material_loads add constraint material_loads_material_fkey
+  foreign key (material) references public.material_rates(material) on update cascade on delete restrict;
+create index if not exists material_loads_material_idx on public.material_loads(material);
+alter table public.material_loads add column if not exists material_source text not null default 'default'
+  check (material_source in ('default', 'camera', 'manual'));
+alter table public.material_loads drop constraint if exists material_loads_source_check;
+alter table public.material_loads add constraint material_loads_source_check
+  check (source in ('anpr', 'simulator', 'gate-camera', 'auto-camera', 'seed'));
+
 -- -------------------------------------------------------------- functions ----
 
 -- Role of the signed-in user. SECURITY DEFINER so policies on profiles don't recurse.
@@ -274,11 +322,12 @@ drop trigger if exists on_site_created on public.sites;
 create trigger on_site_created after insert on public.sites
   for each row execute function public.provision_site();
 
+drop function if exists public.record_gate_scan(text, text, uuid, text, numeric, text, boolean, numeric, uuid);
 -- One gate scan, atomically: resolve site + vehicle, enforce cooldown, log, create load.
 create or replace function public.record_gate_scan(
   p_plate text, p_material text default null, p_site uuid default null, p_camera text default null,
   p_confidence numeric default null, p_source text default 'anpr', p_bypass boolean default false,
-  p_brass numeric default null, p_user uuid default null
+  p_brass numeric default null, p_user uuid default null, p_by_camera boolean default false
 ) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -324,13 +373,15 @@ begin
 
   insert into public.anpr_scans (plate, site_id, camera_id, confidence, result)
     values (coalesce(v_veh.plate, p_plate), v_site, p_camera, p_confidence, 'accepted');
-  insert into public.material_loads (site_id, vehicle_id, plate, material, brass, source, camera_id, confidence, is_override, created_by)
+  insert into public.material_loads (site_id, vehicle_id, plate, material, brass, source, camera_id, confidence, is_override, material_source, created_by)
   values (
     v_site, v_veh.id, coalesce(v_veh.plate, p_plate),
-    coalesce(p_material, v_veh.default_material, 'Crush Sand'),
+    coalesce(p_material, v_veh.default_material,
+      (select material from public.material_rates where kind = 'supply' and active order by material limit 1)),
     coalesce(p_brass, v_veh.capacity_brass),
     p_source, p_camera, p_confidence,
-    (p_material is not null and p_material is distinct from v_veh.default_material) or p_brass is not null,
+    (p_material is not null and not p_by_camera and p_material is distinct from v_veh.default_material) or p_brass is not null,
+    case when p_material is null then 'default' when p_by_camera then 'camera' else 'manual' end,
     p_user
   ) returning * into v_load;
   return jsonb_build_object('status', 'accepted', 'load', to_jsonb(v_load));
@@ -357,7 +408,8 @@ begin
   with q as (
     select material, brass from public.material_loads where id = any(p_loads)
     union all
-    select 'Murrum / Mud', brass from public.excavation_loads where id = any(p_exc)
+    select (select material from public.material_rates where kind = 'excavation' limit 1), brass
+    from public.excavation_loads where id = any(p_exc)
   ), g as (
     select q.material, count(*) trips, sum(q.brass) qty, r.rate_per_brass rate, r.gst_percent gst,
            round(sum(q.brass) * r.rate_per_brass, 2) amount
@@ -517,6 +569,10 @@ select c.id client_id,
 from public.clients c
 left join (select client_id, sum(total) billed, sum(paid_amount) paid from public.bills group by client_id) b on b.client_id = c.id;
 
+-- Material names without prices, for everyone with a role (Operators can't see rates)
+create or replace view public.materials as
+select material, kind, active, color from public.material_rates where (select public.app_role()) is not null;
+
 -- --------------------------------------------------- row level security ----
 -- Admin: everything. Site Manager: runs sites/loads/excavators, reads the rest.
 -- Operator: only sees vehicles + sites (needed by /tracker and /gate-camera).
@@ -527,7 +583,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['profiles','clients','sites','camera_slots','material_rates','vehicles','bills','material_loads',
-    'machines','machine_sessions','excavation_loads','vehicle_status','gps_pings','anpr_scans','documents'] loop
+    'machines','machine_sessions','excavation_loads','vehicle_status','gps_pings','anpr_scans','documents','material_samples'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
@@ -540,11 +596,11 @@ begin
     execute format('drop policy if exists manager_read on public.%I', t);
     execute format('create policy manager_read on public.%I for select to authenticated using ((select public.app_role()) = ''Site Manager'')', t);
   end loop;
-  foreach t in array array['sites','camera_slots','machines','machine_sessions','excavation_loads'] loop
+  foreach t in array array['sites','camera_slots','machines','machine_sessions','excavation_loads','material_samples'] loop
     execute format('drop policy if exists manager_write on public.%I', t);
     execute format('create policy manager_write on public.%I for all to authenticated using ((select public.app_role()) = ''Site Manager'') with check ((select public.app_role()) = ''Site Manager'')', t);
   end loop;
-  foreach t in array array['sites','vehicles'] loop
+  foreach t in array array['sites','vehicles','material_samples'] loop
     execute format('drop policy if exists operator_read on public.%I', t);
     execute format('create policy operator_read on public.%I for select to authenticated using ((select public.app_role()) = ''Operator'')', t);
   end loop;
@@ -552,12 +608,12 @@ end $$;
 drop policy if exists own_profile on public.profiles;
 create policy own_profile on public.profiles for select to authenticated using (id = (select auth.uid()));
 
-revoke all on public.site_progress, public.client_summary from anon;
-grant select on public.site_progress, public.client_summary to authenticated, service_role;
+revoke all on public.site_progress, public.client_summary, public.materials from anon, authenticated;
+grant select on public.site_progress, public.client_summary, public.materials to authenticated, service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 
 revoke execute on function
-  public.record_gate_scan(text, text, uuid, text, numeric, text, boolean, numeric, uuid),
+  public.record_gate_scan(text, text, uuid, text, numeric, text, boolean, numeric, uuid, boolean),
   public.create_bill(uuid, uuid[], uuid[]),
   public.record_ping(uuid, double precision, double precision, numeric, numeric),
   public.raw_log_stats(timestamptz), public.export_raw_logs(text, timestamptz, bigint, int), public.purge_raw_logs(timestamptz),
@@ -565,7 +621,7 @@ revoke execute on function
   public.app_role(), public.set_machine_state(uuid, text), public.monthly_report(date, uuid)
   from public, anon, authenticated;
 grant execute on function
-  public.record_gate_scan(text, text, uuid, text, numeric, text, boolean, numeric, uuid),
+  public.record_gate_scan(text, text, uuid, text, numeric, text, boolean, numeric, uuid, boolean),
   public.create_bill(uuid, uuid[], uuid[]),
   public.record_ping(uuid, double precision, double precision, numeric, numeric),
   public.raw_log_stats(timestamptz), public.export_raw_logs(text, timestamptz, bigint, int), public.purge_raw_logs(timestamptz)
@@ -582,10 +638,6 @@ values ('erp-files', 'erp-files', false, 20971520)
 on conflict (id) do update set public = false;
 
 -- ============================================================= demo seed ====
-insert into public.material_rates values
-  ('Plaster Sand', 6500, 5), ('Crush Sand', 4800, 5), ('Metal 60mm', 3600, 5), ('Murrum / Mud', 1200, 18)
-on conflict do nothing;
-
 do $$
 declare
   today date := (now() at time zone 'Asia/Kolkata')::date;

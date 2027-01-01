@@ -3,13 +3,15 @@ import { useDeferredValue, useState } from "react";
 import { Download, Eye, FilePlus2, ImageIcon } from "lucide-react";
 import { fmtDateTime, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
-import { MATERIALS, type Load, type Site } from "@/lib/types";
+import type { Load, Site } from "@/lib/types";
 import { api, q, useData } from "./hooks";
-import { ActionButton, btnClass, Button, Card, Empty, Field, Input, MaterialTag, Plate, Select, Table, Waiting } from "./ui";
+import { MaterialTag, useMaterials } from "./materials";
+import { ActionButton, btnClass, Button, Card, Empty, Field, Input, Plate, Select, Table, Waiting } from "./ui";
 
 const PAGE = 50;
 
 export function ChallansTab() {
+  const { all } = useMaterials();
   const [site, setSite] = useState("");
   const [material, setMaterial] = useState("");
   const [plate, setPlate] = useState("");
@@ -39,7 +41,7 @@ export function ChallansTab() {
       }}><FilePlus2 size={16} /> {progress || `Save ${data.missing.length} missing PDFs`}</ActionButton>)}>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Field label="Site"><Select value={site} onChange={(e) => setSite(e.target.value)} options={[{ value: "", label: "All sites" }, ...(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))]} /></Field>
-        <Field label="Material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: "All materials" }, ...MATERIALS.map((m) => ({ value: m, label: m }))]} /></Field>
+        <Field label="Material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: "All materials" }, ...all.filter((m) => m.kind === "supply").map((m) => ({ value: m.material, label: m.material }))]} /></Field>
         <Field label="Number plate"><Input value={plate} onChange={(e) => setPlate(e.target.value)} placeholder="0705" /></Field>
       </div>
       {!data ? <Waiting error={error} retry={reload} /> : !data.rows.length ? <Empty>No challans match these filters.</Empty> : (

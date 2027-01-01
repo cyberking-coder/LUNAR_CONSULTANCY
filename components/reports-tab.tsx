@@ -6,10 +6,9 @@ import { bytes, fmtDateTime, fmtMonth, n1, shortDuration, thisMonth } from "@/li
 import { db } from "@/lib/supabase/client";
 import type { Doc, LogStats, MonthlyReport, Site } from "@/lib/types";
 import { api, q, useData } from "./hooks";
+import { useMaterials } from "./materials";
 import { useProfile, useToast } from "./providers";
 import { ActionButton, btnClass, Button, Card, Empty, Field, Input, Modal, Select, Stat, Table, Waiting } from "./ui";
-
-const COLOR: Record<string, string> = { "Plaster Sand": "var(--s-plaster)", "Crush Sand": "var(--s-crush)", "Metal 60mm": "var(--s-metal)" };
 
 /** Horizontal bars with the value at the end of each bar. */
 function Bars({ rows, unit, label }: { rows: { name: string; value: number; color?: string }[]; unit: string; label: string }) {
@@ -22,7 +21,7 @@ function Bars({ rows, unit, label }: { rows: { name: string; value: number; colo
           <YAxis type="category" dataKey="name" width={118} axisLine={false} tickLine={false} tick={{ fill: "var(--ink)", fontSize: 14 }} />
           <Tooltip cursor={{ fill: "var(--sunk)" }} formatter={(v) => [`${n1(Number(v))} ${unit}`, label]} contentStyle={{ background: "var(--card)", border: "1px solid var(--line)", borderRadius: 8, color: "var(--ink)" }} itemStyle={{ color: "var(--ink)" }} />
           <Bar dataKey="value" radius={[0, 4, 4, 0]} isAnimationActive={false}>
-            {rows.map((r) => <Cell key={r.name} fill={r.color ?? "var(--s-crush)"} />)}
+            {rows.map((r) => <Cell key={r.name} fill={r.color ?? "var(--s-1)"} />)}
             <LabelList dataKey="value" position="right" formatter={(v) => `${n1(Number(v))} ${unit}`} style={{ fill: "var(--ink)", fontSize: 14 }} />
           </Bar>
         </BarChart>
@@ -33,6 +32,7 @@ function Bars({ rows, unit, label }: { rows: { name: string; value: number; colo
 
 export function ReportsTab() {
   const { role } = useProfile();
+  const { color } = useMaterials();
   const toast = useToast();
   const [month, setMonth] = useState(thisMonth);
   const [site, setSite] = useState("");
@@ -60,13 +60,13 @@ export function ReportsTab() {
           <Stat label="Fuel used (est.)" value={`${n1(r.vehicles.reduce((a, v) => a + v.fuel_l, 0))} L`} />
         </dl>
         <div className="grid gap-4 md:grid-cols-2">
-          <Card title="Material delivered by type"><Bars label="Delivered" unit="brass" rows={r.materials.map((m) => ({ name: m.material, value: m.brass, color: COLOR[m.material] }))} /></Card>
+          <Card title="Material delivered by type"><Bars label="Delivered" unit="brass" rows={r.materials.map((m) => ({ name: m.material, value: m.brass, color: color(m.material) }))} /></Card>
           <Card title="Trips per vehicle"><Bars label="Trips" unit="trips" rows={r.vehicles.slice(0, 10).map((v) => ({ name: v.plate, value: v.trips }))} /></Card>
           <Card title="Excavator: Working vs Idle">
             {!run ? <p className="text-muted">No excavator time recorded this month.</p> : <>
-              <div role="img" aria-label={`Working ${workPct}%, idle ${100 - workPct}%`} className="flex h-6 gap-0.5 overflow-hidden rounded"><div style={{ width: `${workPct}%`, background: "var(--s-metal)" }} title={`Working ${shortDuration(r.working_seconds)}`} /><div className="flex-1" style={{ background: "var(--s-idle)" }} title={`Idle ${shortDuration(r.idle_seconds)}`} /></div>
+              <div role="img" aria-label={`Working ${workPct}%, idle ${100 - workPct}%`} className="flex h-6 gap-0.5 overflow-hidden rounded"><div style={{ width: `${workPct}%`, background: "var(--s-3)" }} title={`Working ${shortDuration(r.working_seconds)}`} /><div className="flex-1" style={{ background: "var(--s-idle)" }} title={`Idle ${shortDuration(r.idle_seconds)}`} /></div>
               <div className="mt-3 flex justify-between gap-4">
-                <p><span className="mr-2 inline-block size-2.5 rounded-sm" style={{ background: "var(--s-metal)" }} />Working <b>{workPct}%</b><span className="block text-sm text-muted">{shortDuration(r.working_seconds)}</span></p>
+                <p><span className="mr-2 inline-block size-2.5 rounded-sm" style={{ background: "var(--s-3)" }} />Working <b>{workPct}%</b><span className="block text-sm text-muted">{shortDuration(r.working_seconds)}</span></p>
                 <p className="text-right"><span className="mr-2 inline-block size-2.5 rounded-sm" style={{ background: "var(--s-idle)" }} />Idle <b>{100 - workPct}%</b><span className="block text-sm text-muted">{shortDuration(r.idle_seconds)}</span></p>
               </div></>}
           </Card>

@@ -27,7 +27,6 @@ import requests
 from dotenv import load_dotenv
 
 HERE = Path(__file__).resolve().parent
-MATERIALS = ["Plaster Sand", "Crush Sand", "Metal 60mm"]
 
 TO_DIGIT = str.maketrans("OQDILZSBG", "000112586")
 TO_LETTER = str.maketrans("012586", "OIZSBG")
@@ -194,7 +193,7 @@ def main() -> int:
     p.add_argument("--erp-url", default=os.getenv("ERP_URL", "http://localhost:3000"))
     p.add_argument("--api-key", default=os.getenv("ANPR_WEBHOOK_SECRET", ""), help="same value as ANPR_WEBHOOK_SECRET in the ERP")
     p.add_argument("--camera-id", default=os.getenv("ANPR_CAMERA_ID", "GATE-A"), help="gate camera ID; decides which site gets the load")
-    p.add_argument("--material", choices=MATERIALS, help="leave out to use each vehicle's default material")
+    p.add_argument("--material", help="leave out to use each vehicle's default material")
     p.add_argument("--cooldown", type=float, default=60, help="seconds to ignore the same plate (default 60)")
     p.add_argument("--min-confidence", type=float, default=0.35)
     p.add_argument("--confirm", type=int, default=2, help="matching reads in a row needed before sending (default 2)")
@@ -227,7 +226,8 @@ def main() -> int:
         return 0
 
     cam = Camera(args.source)
-    ignore_until: dict[str, float] = {}
+    ignore_until: dict[str, float] = {}  # a truck still in view stays ignored until it leaves
+    sent: set[str] = set()
     seen, last_plate, last_stamp, label = 0, "", 0, ""
     print("Watching for plates. Press Ctrl+C to stop (or Q in the preview window).")
     try:
@@ -242,8 +242,13 @@ def main() -> int:
                 plate, conf = hit
                 seen = seen + 1 if plate == last_plate else 1
                 last_plate, label = plate, f"{plate} {conf:.0%}"
+                if plate in sent and time.monotonic() < ignore_until.get(plate, 0):
+                    ignore_until[plate] = max(ignore_until[plate], time.monotonic() + 20)
                 if seen >= args.confirm and time.monotonic() >= ignore_until.get(plate, 0):
-                    ignore_until[plate] = time.monotonic() + send(args, plate, conf, frame)
+                    wait = send(args, plate, conf, frame)
+                    ignore_until[plate] = time.monotonic() + wait
+                    if wait >= args.cooldown:
+                        sent.add(plate)
             elif not hit:
                 seen, last_plate, label = 0, "", ""
             if not args.no_window:

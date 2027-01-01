@@ -25,7 +25,7 @@ Next.js 16, TypeScript, Tailwind CSS, Supabase, Leaflet + OpenStreetMap, Rechart
    npm run create-user -- LUNAR-01 Admin "Your Name"
    ```
 
-   Use the same command for other people, with the role `"Site Manager"` or `Operator`. Running it again for the same ID resets the password.
+   Add everyone else in the ERP under **Settings > Logins**. If you forget the Admin password, run the command again to reset it.
 
 5. **Close public sign-ups.** In Supabase, under **Authentication > Sign In / Providers**, turn off **Allow new users to sign up**. (A stranger who signs up gets no role and sees nothing, but there is no reason to allow it.)
 
@@ -53,7 +53,39 @@ npm run dev:phone
 
 Then open `https://<laptop-ip>:3000` on the phone and accept the certificate warning. A deployed copy (for example on Vercel) already has https.
 
-Number-plate reading from a phone camera is a separate program: see [anpr-bridge/README.md](anpr-bridge/README.md).
+## Automatic gate camera
+
+Open `/gate-camera` (account menu > Gate Camera) and leave the page open. It reads number plates inside the browser, so no Python is needed.
+
+1. A registered plate is read twice. Unregistered plates are reported, not booked.
+2. The camera watches for the material, for 20 seconds unless you change it.
+3. The load and its challan are saved with the truck, material, site, date, time and a photo.
+
+If the material isn't recognised, the truck's usual material is used and the load is labelled so you can check it.
+
+**Teach it your materials first**, under **Settings > Material Photos**: at least 5 photos of each material and 5 of the empty gate, from the camera's usual position and in normal light. Recognition compares colour and grain, so similar-looking materials can be confused. Correct a load under its site's gate tab.
+
+The quantity is the truck's capacity from Vehicle Details. It is not measured.
+
+The Python program in [anpr-bridge](anpr-bridge/README.md) is optional, for IP cameras a browser can't open.
+
+## Changing names, logins and lists
+
+| What | Where |
+| --- | --- |
+| User IDs, names, passwords, roles | Account menu > Settings > Logins |
+| Materials, rates, GST | Account menu > Settings > Materials & Rates |
+| Number plates and trucks | Vehicle Details |
+| Sites, location, area | Ongoing Sites |
+
+## Updating
+
+```bash
+git pull
+npm install
+```
+
+Then run all of `supabase/schema.sql` again in the SQL Editor. Your data is kept.
 
 ## Roles
 
@@ -78,7 +110,7 @@ These are enforced in the database, not just hidden in the screens.
 ## Before real use
 
 - Add your address, phone and GSTIN in `lib/company.ts`. They print on every PDF.
-- Check **Documents > Bills > Rates & GST** with your accountant. The starting rates and GST percentages are examples.
+- Check **Settings > Materials & Rates** with your accountant. The starting rates and GST percentages are examples.
 - Demo clients, loads and bills are made up. Use a fresh Supabase project, and delete everything below `demo seed` in `schema.sql` except the `material_rates` lines.
 
 ## Gate scan API

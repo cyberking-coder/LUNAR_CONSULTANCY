@@ -5,7 +5,7 @@ import { normalizePlate } from "@/lib/domain";
 import { missingEnv } from "@/lib/env";
 import { BUCKET, generateChallan, imageType } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
-import { MATERIALS, type Load } from "@/lib/types";
+import type { Load } from "@/lib/types";
 
 const MAX_SNAPSHOT = 8 * 1024 * 1024;
 const sha = (s: string) => createHash("sha256").update(s).digest();
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
   const plate = typeof body.plateNumber === "string" ? normalizePlate(body.plateNumber) : null;
   if (!plate) return fail(400, "plateNumber is not a valid number plate. Example: MH 12 CT 0705", { code: "BAD_PLATE" });
   const material = body.materialType || null;
-  if (material && !MATERIALS.includes(material)) return fail(400, `materialType must be one of: ${MATERIALS.join(", ")}`);
+  if (material !== null && typeof material !== "string") return fail(400, "materialType must be text.");
   if (body.siteId && !isUuid(body.siteId)) return fail(400, "siteId is not valid.");
   const confidence = typeof body.confidence === "number" && body.confidence >= 0 && body.confidence <= 1 ? body.confidence : null;
   const brass = userId && Number(body.brass) > 0 && Number(body.brass) <= 50 ? Number(body.brass) : null;
@@ -48,12 +48,20 @@ export async function POST(request: Request) {
   }
 
   const db = adminDb();
+  if (material) {
+    const list = await db.from("material_rates").select("material").eq("kind", "supply").eq("active", true);
+    if (list.error) return fail(500, list.error.message);
+    const names = list.data.map((m) => m.material as string);
+    if (!names.includes(material)) return fail(400, `materialType must be one of: ${names.join(", ")}`);
+  }
+  const auto = !!userId && body.source === "auto-camera";
   const { data: result, error } = await db.rpc("record_gate_scan", {
     p_plate: plate, p_material: material, p_site: body.siteId || null,
     p_camera: typeof body.cameraId === "string" && body.cameraId ? body.cameraId.slice(0, 60) : null,
     p_confidence: confidence, p_brass: brass, p_user: userId,
-    p_source: userId ? (body.source === "gate-camera" ? "gate-camera" : "simulator") : "anpr",
-    p_bypass: !!userId && body.demoMode === true, // a camera can never skip the cooldown
+    p_source: !userId ? "anpr" : auto ? "auto-camera" : body.source === "gate-camera" ? "gate-camera" : "simulator",
+    p_by_camera: auto,
+    p_bypass: !!userId && !auto && body.demoMode === true, // a camera can never skip the cooldown
   });
   if (error) return fail(500, error.message);
 

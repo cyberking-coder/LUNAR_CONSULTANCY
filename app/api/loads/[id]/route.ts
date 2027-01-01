@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { fail, isUuid, requireRole } from "@/lib/auth";
 import { BUCKET, generateChallan } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
-import { MATERIALS } from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -15,8 +14,9 @@ export async function PATCH(request: Request, { params }: Ctx) {
   if (!isUuid(id)) return fail(404, "Load not found.");
   const patch: Record<string, unknown> = { is_override: true };
   if (b.material !== undefined) {
-    if (!MATERIALS.includes(b.material)) return fail(400, "Unknown material.");
+    if (typeof b.material !== "string") return fail(400, "Unknown material.");
     patch.material = b.material;
+    patch.material_source = "manual";
   }
   if (b.brass !== undefined) {
     if (!(Number(b.brass) > 0 && Number(b.brass) <= 50)) return fail(400, "Brass must be between 0 and 50.");
@@ -24,7 +24,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
   }
   const db = adminDb();
   const { data, error } = await db.from("material_loads").update(patch).eq("id", id).is("bill_id", null).select("id");
-  if (error) return fail(500, error.message);
+  if (error) return error.code === "23503" ? fail(400, "Unknown material.") : fail(500, error.message);
   if (!data.length) return fail(409, "This load is already billed (or was deleted), so it can't be changed.");
   try {
     await generateChallan(db, id);

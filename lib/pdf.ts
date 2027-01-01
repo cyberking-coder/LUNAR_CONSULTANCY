@@ -37,7 +37,7 @@ function footer(doc: jsPDF, text: string) {
     doc.text(`Page ${p} of ${doc.getNumberOfPages()}`, w - M, h - 8, { align: "right" });
   }
 }
-const SOURCE: Record<string, string> = { anpr: "ANPR camera", "gate-camera": "Gate camera (mobile)", simulator: "Entered in ERP", seed: "Demo data" };
+const SOURCE: Record<string, string> = { anpr: "ANPR camera", "gate-camera": "Gate camera (mobile)", "auto-camera": "Automatic gate camera", simulator: "Entered in ERP", seed: "Demo data" };
 
 /** A5 landscape delivery challan. */
 export function challanPdf(load: Load, site: Site, client: Client | null, snapshot?: { data: Buffer; type: "JPEG" | "PNG" } | null): Buffer {
@@ -54,6 +54,7 @@ export function challanPdf(load: Load, site: Site, client: Client | null, snapsh
       ["Delivered to", site.name], ["Client", client?.name ?? "-"],
       ["Recorded by", [SOURCE[load.source] ?? load.source, load.camera_id].filter(Boolean).join(", ")
         + (load.confidence != null ? ` (${Math.round(load.confidence * 100)}% read confidence)` : "")],
+      ...(load.material_source === "camera" ? [["Material check", "Recognised from the camera picture"]] : load.source === "auto-camera" && load.material_source === "default" ? [["Material check", "Vehicle's usual material"]] : []),
       ...(load.is_override ? [["Note", "Material or quantity set manually"]] : []),
     ].map((r) => r.map(safe)),
   });
@@ -115,9 +116,10 @@ export function billPdf(bill: Bill, site: Site, client: Client, loads: Pick<Load
   return out(doc);
 }
 
-const MATERIAL_RGB: Record<string, RGB> = { "Plaster Sand": [242, 166, 0], "Crush Sand": [37, 125, 224], "Metal 60mm": [0, 184, 148] };
+/** Same colour numbers as --s-1 to --s-8 in globals.css */
+const PALETTE: RGB[] = [[37, 125, 224], [244, 114, 48], [0, 184, 148], [242, 166, 0], [238, 127, 172], [0, 138, 23], [106, 76, 226], [236, 70, 71]];
 
-export function reportPdf(month: string, scope: string, r: MonthlyReport): Buffer {
+export function reportPdf(month: string, scope: string, r: MonthlyReport, colors: Record<string, number>): Buffer {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const w = doc.internal.pageSize.getWidth();
   header(doc, "MONTHLY REPORT", [fmtMonth(month), scope]);
@@ -156,7 +158,7 @@ export function reportPdf(month: string, scope: string, r: MonthlyReport): Buffe
     y += 5;
   };
   section("Material delivered by type");
-  bars(r.materials.map((m) => ({ label: m.material, value: Number(m.brass), text: `${n1(m.brass)} brass, ${m.trips} trips`, color: MATERIAL_RGB[m.material] })));
+  bars(r.materials.map((m) => ({ label: m.material, value: Number(m.brass), text: `${n1(m.brass)} brass, ${m.trips} trips`, color: PALETTE[(colors[m.material] ?? 1) - 1] })));
   section("Trips per vehicle");
   bars(r.vehicles.map((v) => ({ label: v.plate, value: v.trips, text: String(v.trips), color: [37, 125, 224] })));
   section("Estimated fuel per vehicle");

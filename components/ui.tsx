@@ -88,11 +88,6 @@ export const Plate = ({ children, big }: { children: string; big?: boolean }) =>
   <span className={cx("inline-block rounded border-2 border-[#17191c] bg-[#f7c62f] font-display font-bold tracking-wide whitespace-nowrap text-[#17191c] dark:border-[#f7c62f]", big ? "px-3 py-1 text-3xl" : "px-1.5 text-base leading-snug")}>{children}</span>
 );
 
-const dot: Record<string, string> = { "Plaster Sand": "var(--s-plaster)", "Crush Sand": "var(--s-crush)", "Metal 60mm": "var(--s-metal)" };
-export const MaterialTag = ({ children }: { children: string }) => (
-  <span className="inline-flex items-center gap-2 whitespace-nowrap"><span className="size-2.5 rounded-sm" style={{ background: dot[children] ?? "var(--muted)" }} />{children}</span>
-);
-
 export function Progress({ value, max, label }: { value: number; max: number; label: string }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (

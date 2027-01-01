@@ -1,6 +1,7 @@
 export type Role = "Admin" | "Site Manager" | "Operator";
-export const MATERIALS = ["Plaster Sand", "Crush Sand", "Metal 60mm"] as const;
-export type Material = (typeof MATERIALS)[number];
+/** Name from the Admin's material list. */
+export type Material = string;
+export type MaterialInfo = { material: string; kind: "supply" | "excavation"; active: boolean; color: number };
 
 export type Profile = { id: string; login_id: string; full_name: string; role: Role | null };
 
@@ -35,7 +36,7 @@ export type VehicleStatus = {
 export type Load = {
   id: string; challan_no: string; site_id: string; vehicle_id: string | null; plate: string; material: Material;
   brass: number; entry_at: string; source: string; camera_id: string | null; confidence: number | null;
-  is_override: boolean; snapshot_path: string | null; challan_path: string | null; bill_id: string | null;
+  is_override: boolean; material_source: "default" | "camera" | "manual"; snapshot_path: string | null; challan_path: string | null; bill_id: string | null;
 };
 export type ExcavationLoad = { id: string; site_id: string; machine_id: string | null; plate: string; brass: number; exit_at: string; bill_id: string | null };
 
@@ -44,7 +45,7 @@ export type Bill = {
   id: string; bill_no: string; client_id: string; site_id: string; bill_date: string; lines: BillLine[];
   subtotal: number; gst: number; total: number; paid_amount: number; status: "Paid" | "Partial" | "Pending"; pdf_path: string | null;
 };
-export type Rate = { material: string; rate_per_brass: number; gst_percent: number };
+export type Rate = MaterialInfo & { rate_per_brass: number; gst_percent: number };
 
 export type MachineState = "Working" | "Idle" | "Off";
 export type Machine = {

@@ -21,9 +21,11 @@ export async function POST(request: Request) {
     }
     const { data, error } = await db.rpc("monthly_report", { p_month: `${b.month}-01`, p_site: b.siteId || null });
     if (error) throw new Error(error.message);
+    const mats = await db.from("material_rates").select("material, color");
+    const colors = Object.fromEntries((mats.data ?? []).map((m) => [m.material, m.color]));
     const slug = site ? `-${site.code.replace(/[^\w-]/g, "_")}` : "";
     const path = `monthly-reports/LUNAR-Report-${b.month}${slug}.pdf`;
-    await saveFile(db, "monthly-report", path, `${fmtMonth(b.month)} · ${site?.name ?? "All sites"}`, reportPdf(b.month, site?.name ?? "All sites", data));
+    await saveFile(db, "monthly-report", path, `${fmtMonth(b.month)} · ${site?.name ?? "All sites"}`, reportPdf(b.month, site?.name ?? "All sites", data, colors));
     return NextResponse.json({ ok: true, path }, { status: 201 });
   } catch (e) {
     return fail(500, (e as Error).message);

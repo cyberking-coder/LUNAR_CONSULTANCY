@@ -4,10 +4,11 @@ import { Cctv, Download, Eye, ImageIcon, ReceiptIndianRupee, Shuffle, Trash2 } f
 import { normalizePlate } from "@/lib/domain";
 import { fmtDateTime, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
-import { MATERIALS, type CameraSlot, type Load, type Site, type Vehicle } from "@/lib/types";
+import type { CameraSlot, Load, Site, Vehicle } from "@/lib/types";
 import { api, ApiError, q, useData } from "./hooks";
+import { MaterialTag, useMaterials } from "./materials";
 import { useDemoMode, useProfile, useToast } from "./providers";
-import { ActionButton, Badge, btnClass, Button, Card, Confirm, Empty, Field, Input, MaterialTag, NumberInput, Plate, Select, Table, Waiting } from "./ui";
+import { ActionButton, Badge, btnClass, Button, Card, Confirm, Empty, Field, Input, NumberInput, Plate, Select, Table, Waiting } from "./ui";
 
 const PAGE = 25;
 type ScanResult = { loadId: string; challanNo: string; plateNumber: string; material: string; brass: number; warnings: string[] };
@@ -35,6 +36,7 @@ export function GateTab({ site, onChange }: { site: Site; onChange: () => void }
 
 function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: Vehicle[]; camera?: string; onDone: () => void }) {
   const [demo] = useDemoMode();
+  const { supply } = useMaterials();
   const toast = useToast();
   const [plate, setPlate] = useState(vehicles[0]?.plate ?? "");
   const [material, setMaterial] = useState(""); // "" = vehicle default
@@ -69,7 +71,7 @@ function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: V
               {vehicles.slice(0, 8).map((v) => <button type="button" key={v.id} onClick={() => { setPlate(v.plate); setMaterial(""); }} aria-pressed={v.plate === normal} className={`rounded p-1 ${v.plate === normal ? "bg-ink/15 ring-2 ring-ink" : ""}`}><Plate>{v.plate}</Plate></button>)}
             </div>
             <Field label="Number plate" hint={plate && !normal ? "Enter a full plate, for example MH 12 CT 0705" : undefined}><Input value={plate} onChange={(e) => setPlate(e.target.value)} required autoCapitalize="characters" spellCheck={false} /></Field>
-            <Field label="Unloading material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: vehicle ? `${vehicle.default_material} (vehicle default)` : "Crush Sand (default)" }, ...MATERIALS.map((m) => ({ value: m, label: m }))]} /></Field>
+            <Field label="Unloading material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: vehicle ? `${vehicle.default_material} (vehicle default)` : "First in the list" }, ...supply.map((m) => ({ value: m, label: m }))]} /></Field>
             {normal && !vehicle && <Field label="Load (brass)" wide hint="This truck isn't in Vehicle Master, so its capacity isn't known."><NumberInput value={brass} min={0.1} max={50} required onChange={(e) => setBrass(e.target.value)} /></Field>}
             <Button type="submit" kind="primary" busy={busy} disabled={!normal} className="sm:col-span-2"><Cctv size={18} /> {busy ? "Scanning…" : "Scan plate"}</Button>
           </form>
@@ -108,6 +110,7 @@ function BillButton({ site, loadId, onDone }: { site: Site; loadId: string; onDo
 
 function LoadsTable({ loads, site, onDone }: { loads: Load[]; site: Site; onDone: () => void }) {
   const toast = useToast();
+  const { supply } = useMaterials();
   const { role } = useProfile();
   const [deleting, setDeleting] = useState<Load | null>(null);
   const [saving, setSaving] = useState("");
@@ -125,8 +128,8 @@ function LoadsTable({ loads, site, onDone }: { loads: Load[]; site: Site; onDone
                     setSaving(l.id);
                     try { await api(`/api/loads/${l.id}`, "PATCH", { material: e.target.value }); toast(`${l.challan_no} changed to ${e.target.value}. Challan updated.`); onDone(); }
                     catch (err) { toast((err as Error).message, "error"); } finally { setSaving(""); }
-                  }}>{MATERIALS.map((m) => <option key={m}>{m}</option>)}</select>
-              )}{l.is_override && <span className="mt-0.5 block text-xs text-muted">Set manually</span>}</td>
+                  }}>{[...new Set([...supply, l.material])].map((m) => <option key={m}>{m}</option>)}</select>
+              )}{<span className="mt-0.5 block text-xs text-muted">{l.is_override || l.material_source === "manual" ? "Set manually" : l.material_source === "camera" ? "Recognised from camera" : l.source === "auto-camera" ? "Vehicle default, not seen by camera" : ""}</span>}</td>
               <td className="tabular-nums">{n1(l.brass)}</td>
               <td><span className="flex items-center gap-1 whitespace-nowrap">{l.challan_no}
                 <a href={`/api/loads/${l.id}/challan`} target="_blank" rel="noreferrer" aria-label={`View challan ${l.challan_no}`} className={btnClass("quiet", true)}><Eye size={17} /></a>

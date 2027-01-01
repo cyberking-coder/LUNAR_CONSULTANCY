@@ -33,6 +33,21 @@ export function normalizePlate(raw: string): string | null {
   return [m[1], m[2].padStart(2, "0"), m[3], m[4].padStart(4, "0")].filter(Boolean).join(" ");
 }
 
+const STATES = new Set("AN AP AR AS BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TN TR TS TG UK UP UT WB".split(" "));
+/** Find a complete plate inside longer text read by a camera: "INDMH12CTO705" -> "MH 12 CT 0705". */
+export function findPlate(text: string): string | null {
+  const s = text.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const bh = s.match(/\d{2}BH\d{4}[A-Z]{1,2}/);
+  if (bh) return normalizePlate(bh[0]);
+  for (let i = 0; i + 10 <= s.length; i++) {
+    const t = s.slice(i, i + 10);
+    const parts = [toLetters(t.slice(0, 2)), toDigits(t.slice(2, 4)), toLetters(t.slice(4, 6)), toDigits(t.slice(6))];
+    if (STATES.has(parts[0]) && /^[A-Z]{2} \d{2} [A-Z]{2} \d{4}$/.test(parts.join(" "))) return parts.join(" ");
+  }
+  const short = s.match(/([A-Z]{2})(\d{2})([A-Z])(\d{4})(?!\d)/);
+  return short && STATES.has(short[1]) ? short.slice(1).join(" ") : null;
+}
+
 // --------------------------------------------------- compliance expiry
 export type Level = "critical" | "warning" | "ok" | "unknown";
 export const PUC_INSURANCE_CRITICAL_DAYS = 7;

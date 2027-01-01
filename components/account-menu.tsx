@@ -2,7 +2,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Camera, LogOut, MapPin, Moon, Sun, User } from "lucide-react";
+import { Camera, LogOut, MapPin, Moon, Settings, Sun, User } from "lucide-react";
 import { db } from "@/lib/supabase/client";
 import { useProfile, useTheme, useToast } from "./providers";
 
@@ -33,6 +33,7 @@ export function AccountMenu() {
           </div>
           <Link href="/gate-camera" className={item}><Camera size={18} /> Gate Camera</Link>
           <Link href="/tracker" className={item}><MapPin size={18} /> Mobile GPS Tracker</Link>
+          {p.role !== "Operator" && <Link href="/settings" className={item}><Settings size={18} /> Settings</Link>}
           <button onClick={toggleTheme} className={item}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />} {theme === "dark" ? "Light mode" : "Dark mode"}</button>
           <button className={`${item} border-t border-line`} onClick={async () => {
             const { error } = await db().auth.signOut({ scope: "local" });
