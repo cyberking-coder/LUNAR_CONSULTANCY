@@ -1,0 +1,86 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { NextResponse } from "next/server";
+import { fail, isUuid, requireRole } from "@/lib/auth";
+import { normalizePlate } from "@/lib/domain";
+import { missingEnv } from "@/lib/env";
+import { BUCKET, generateChallan, imageType } from "@/lib/storage";
+import { adminDb } from "@/lib/supabase/server";
+import { MATERIALS, type Load } from "@/lib/types";
+
+const MAX_SNAPSHOT = 8 * 1024 * 1024;
+const sha = (s: string) => createHash("sha256").update(s).digest();
+
+/**
+ * Gate scan. Called by the phone-camera bridge (x-api-key) or by a signed-in user.
+ * Body: { plateNumber, materialType?, cameraId?, confidence?, snapshotBase64? }
+ * Signed-in users may also send { siteId, brass, demoMode, source }.
+ */
+export async function POST(request: Request) {
+  const key = request.headers.get("x-api-key");
+  let userId: string | null = null;
+  if (key !== null) {
+    const missing = missingEnv();
+    if (missing.length) return fail(503, `The server is missing settings: ${missing.join(", ")}`);
+    if (!timingSafeEqual(sha(key), sha(process.env.ANPR_WEBHOOK_SECRET!))) return fail(401, "Wrong x-api-key.");
+  } else {
+    const p = await requireRole("Admin", "Site Manager", "Operator");
+    if (p instanceof NextResponse) return p;
+    userId = p.id;
+  }
+
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object") return fail(400, "Send a JSON body.");
+  const plate = typeof body.plateNumber === "string" ? normalizePlate(body.plateNumber) : null;
+  if (!plate) return fail(400, "plateNumber is not a valid number plate. Example: MH 12 CT 0705", { code: "BAD_PLATE" });
+  const material = body.materialType || null;
+  if (material && !MATERIALS.includes(material)) return fail(400, `materialType must be one of: ${MATERIALS.join(", ")}`);
+  if (body.siteId && !isUuid(body.siteId)) return fail(400, "siteId is not valid.");
+  const confidence = typeof body.confidence === "number" && body.confidence >= 0 && body.confidence <= 1 ? body.confidence : null;
+  const brass = userId && Number(body.brass) > 0 && Number(body.brass) <= 50 ? Number(body.brass) : null;
+
+  let photo: { data: Buffer; mime: string; ext: string } | null = null;
+  if (typeof body.snapshotBase64 === "string" && body.snapshotBase64) {
+    if (body.snapshotBase64.length > MAX_SNAPSHOT * 1.4) return fail(413, "The snapshot is larger than 8 MB.");
+    const data = Buffer.from(body.snapshotBase64.replace(/^data:[^,]*,/, ""), "base64");
+    const type = imageType(data);
+    if (!type) return fail(400, "snapshotBase64 must be a JPEG or PNG image.");
+    photo = { data, mime: type.mime, ext: type.ext };
+  }
+
+  const db = adminDb();
+  const { data: result, error } = await db.rpc("record_gate_scan", {
+    p_plate: plate, p_material: material, p_site: body.siteId || null,
+    p_camera: typeof body.cameraId === "string" && body.cameraId ? body.cameraId.slice(0, 60) : null,
+    p_confidence: confidence, p_brass: brass, p_user: userId,
+    p_source: userId ? (body.source === "gate-camera" ? "gate-camera" : "simulator") : "anpr",
+    p_bypass: !!userId && body.demoMode === true, // a camera can never skip the cooldown
+  });
+  if (error) return fail(500, error.message);
+
+  switch (result.status) {
+    case "duplicate":
+      return fail(409, `${plate} was already scanned. Try again in ${result.retry_after}s.`, { code: "DUPLICATE", plateNumber: plate, retryAfter: result.retry_after });
+    case "unknown_vehicle":
+      return fail(422, `${plate} is not in Vehicle Master, so its capacity is unknown.`, { code: "UNKNOWN_VEHICLE", plateNumber: plate });
+    case "unknown_camera":
+      return fail(422, `Camera "${body.cameraId}" is not linked to any site.`, { code: "UNKNOWN_CAMERA" });
+    case "no_active_site":
+      return fail(422, "There is no active site for this scan.", { code: "NO_ACTIVE_SITE" });
+  }
+
+  // The load is saved. A file problem from here on is a warning, not a failed scan.
+  const load = result.load as Load;
+  const warnings: string[] = [];
+  if (photo) {
+    const path = `snapshots/${load.challan_no}.${photo.ext}`;
+    const up = await db.storage.from(BUCKET).upload(path, photo.data, { contentType: photo.mime, upsert: true });
+    const saved = up.error ?? (await db.from("material_loads").update({ snapshot_path: path }).eq("id", load.id)).error;
+    if (saved) warnings.push(`Snapshot not saved: ${saved.message}`);
+  }
+  try {
+    await generateChallan(db, load.id);
+  } catch (e) {
+    warnings.push(`Challan PDF not saved: ${(e as Error).message}`);
+  }
+  return NextResponse.json({ ok: true, loadId: load.id, challanNo: load.challan_no, plateNumber: load.plate, material: load.material, brass: load.brass, siteId: load.site_id, entryAt: load.entry_at, warnings }, { status: 201 });
+}

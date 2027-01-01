@@ -1,0 +1,6 @@
+# opencv-python-headless also works, but then use --no-window
+opencv-python>=4.9
+easyocr>=1.7.1
+numpy>=1.26
+requests>=2.31
+python-dotenv>=1.0

@@ -1,0 +1,31 @@
+import { NextResponse } from "next/server";
+import { fail, isUuid, requireRole } from "@/lib/auth";
+import { reportPdf } from "@/lib/pdf";
+import { saveFile } from "@/lib/storage";
+import { fmtMonth } from "@/lib/format";
+import { adminDb } from "@/lib/supabase/server";
+
+/** Body: { month: "2026-12", siteId? } */
+export async function POST(request: Request) {
+  const p = await requireRole("Admin", "Site Manager");
+  if (p instanceof NextResponse) return p;
+  const b = await request.json().catch(() => ({}));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.month ?? "")) return fail(400, "Choose a month.");
+  const db = adminDb();
+  try {
+    let site: { name: string; code: string } | null = null;
+    if (b.siteId) {
+      if (!isUuid(b.siteId)) return fail(400, "Unknown site.");
+      site = (await db.from("sites").select("name, code").eq("id", b.siteId).maybeSingle()).data;
+      if (!site) return fail(404, "Site not found.");
+    }
+    const { data, error } = await db.rpc("monthly_report", { p_month: `${b.month}-01`, p_site: b.siteId || null });
+    if (error) throw new Error(error.message);
+    const slug = site ? `-${site.code.replace(/[^\w-]/g, "_")}` : "";
+    const path = `monthly-reports/LUNAR-Report-${b.month}${slug}.pdf`;
+    await saveFile(db, "monthly-report", path, `${fmtMonth(b.month)} · ${site?.name ?? "All sites"}`, reportPdf(b.month, site?.name ?? "All sites", data));
+    return NextResponse.json({ ok: true, path }, { status: 201 });
+  } catch (e) {
+    return fail(500, (e as Error).message);
+  }
+}

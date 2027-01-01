@@ -1,0 +1,64 @@
+export type Role = "Admin" | "Site Manager" | "Operator";
+export const MATERIALS = ["Plaster Sand", "Crush Sand", "Metal 60mm"] as const;
+export type Material = (typeof MATERIALS)[number];
+
+export type Profile = { id: string; login_id: string; full_name: string; role: Role | null };
+
+export type Client = { id: string; name: string; contact_person: string; phone: string; email: string; address: string };
+export type PaymentStatus = "Paid" | "Partial" | "Pending" | "No bills";
+export type ClientSummary = { client_id: string; site_count: number; total_billed: number; balance: number; payment_status: PaymentStatus };
+
+export type LatLng = [number, number];
+export type Site = {
+  id: string; client_id: string | null; code: string; name: string; location: string;
+  status: "Active" | "On Hold" | "Completed";
+  area_sqft: number; layer_thickness_in: number; target_brass: number; target_is_manual: boolean;
+  exc_length_m: number; exc_breadth_m: number; exc_depth_m: number; exc_target_date: string | null;
+  lat: number | null; lng: number | null; crusher_name: string; crusher_lat: number | null; crusher_lng: number | null;
+  route: LatLng[] | null; distance_km: number; created_at: string;
+};
+export type SiteProgress = {
+  site_id: string; delivered_brass: number; load_count: number; unbilled_loads: number;
+  excavated_brass: number; excavation_trips: number; unbilled_excavation: number;
+};
+
+export type Vehicle = {
+  id: string; plate: string; plate_key: string; type: string; default_material: Material;
+  capacity_brass: number; mileage_kmpl: number; tank_litres: number; fuel_level_pct: number;
+  puc_expiry: string | null; insurance_expiry: string | null; passing_expiry: string | null;
+};
+export type VehicleStatus = {
+  vehicle_id: string; lat: number; lng: number; speed_kmh: number; halted_since: string | null;
+  queue_started_at: string | null; queue_seconds: number | null; crusher_out_at: string | null; updated_at: string;
+};
+
+export type Load = {
+  id: string; challan_no: string; site_id: string; vehicle_id: string | null; plate: string; material: Material;
+  brass: number; entry_at: string; source: string; camera_id: string | null; confidence: number | null;
+  is_override: boolean; snapshot_path: string | null; challan_path: string | null; bill_id: string | null;
+};
+export type ExcavationLoad = { id: string; site_id: string; machine_id: string | null; plate: string; brass: number; exit_at: string; bill_id: string | null };
+
+export type BillLine = { material: string; trips: number; brass: number; rate: number; gst_percent: number; amount: number };
+export type Bill = {
+  id: string; bill_no: string; client_id: string; site_id: string; bill_date: string; lines: BillLine[];
+  subtotal: number; gst: number; total: number; paid_amount: number; status: "Paid" | "Partial" | "Pending"; pdf_path: string | null;
+};
+export type Rate = { material: string; rate_per_brass: number; gst_percent: number };
+
+export type MachineState = "Working" | "Idle" | "Off";
+export type Machine = {
+  id: string; site_id: string; name: string; operator: string; attachment: "Bucket" | "Breaker";
+  state: MachineState; state_since: string; working_seconds: number; idle_seconds: number;
+  task_title: string; task_seconds: number; task_started_at: string | null;
+};
+export type CameraSlot = { id: string; site_id: string; camera_id: string; kind: "gate" | "excavator"; label: string; stream_url: string };
+
+export type Doc = { id: string; kind: "challan" | "bill" | "monthly-report" | "archive"; path: string; title: string; size_bytes: number; created_at: string };
+
+export type MonthlyReport = {
+  materials: { material: Material; brass: number; trips: number }[];
+  vehicles: { plate: string; trips: number; brass: number; fuel_l: number }[];
+  excavated_brass: number; excavated_trips: number; working_seconds: number; idle_seconds: number;
+};
+export type LogStats = { gps_rows: number; scan_rows: number; bytes: number; snapshot_files: number; snapshot_bytes: number };

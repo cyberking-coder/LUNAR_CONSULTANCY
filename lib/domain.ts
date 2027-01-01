@@ -1,0 +1,92 @@
+import type { LatLng, Site, Vehicle } from "./types";
+
+// ------------------------------------------------------------- units
+/** 1 brass = 100 cubic feet */
+export const M3_PER_BRASS = 2.8316846592;
+export const SQFT_PER_SQM = 10.7639104;
+export const m3ToBrass = (m3: number) => m3 / M3_PER_BRASS;
+export const areaToBrass = (areaSqft: number, thicknessIn: number) => (areaSqft * thicknessIn) / 12 / 100;
+export const pitVolumeM3 = (s: Pick<Site, "exc_length_m" | "exc_breadth_m" | "exc_depth_m">) =>
+  s.exc_length_m * s.exc_breadth_m * s.exc_depth_m;
+
+// ------------------------------------------------------- number plates
+const DIGIT: Record<string, string> = { O: "0", Q: "0", D: "0", I: "1", L: "1", Z: "2", S: "5", B: "8", G: "6" };
+const LETTER: Record<string, string> = { "0": "O", "1": "I", "2": "Z", "5": "S", "8": "B", "6": "G" };
+const toDigits = (s: string) => s.replace(/[A-Z]/g, (c) => DIGIT[c] ?? c);
+const toLetters = (s: string) => s.replace(/\d/g, (c) => LETTER[c] ?? c);
+
+/**
+ * Normalise an Indian number plate: "mh12ct0705" -> "MH 12 CT 0705".
+ * Full-length plates also get common OCR mix-ups fixed by position (O/0, I/1, ...).
+ * Returns null when the text cannot be a plate.
+ */
+export function normalizePlate(raw: string): string | null {
+  const s = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const bh = s.match(/^(\d{2})BH(\d{4})([A-Z]{1,2})$/);
+  if (bh) return `${bh[1]} BH ${bh[2]} ${bh[3]}`;
+  let m = s.match(/^([A-Z]{2})(\d{1,2})([A-Z]{0,3})(\d{1,4})$/);
+  if (!m && s.length === 10) {
+    const fixed = toLetters(s.slice(0, 2)) + toDigits(s.slice(2, 4)) + toLetters(s.slice(4, 6)) + toDigits(s.slice(6));
+    m = fixed.match(/^([A-Z]{2})(\d{2})([A-Z]{2})(\d{4})$/);
+  }
+  if (!m) return null;
+  return [m[1], m[2].padStart(2, "0"), m[3], m[4].padStart(4, "0")].filter(Boolean).join(" ");
+}
+
+// --------------------------------------------------- compliance expiry
+export type Level = "critical" | "warning" | "ok" | "unknown";
+export const PUC_INSURANCE_CRITICAL_DAYS = 7;
+export const PASSING_WARNING_DAYS = 120;
+
+/** Whole days from today (India time) to a yyyy-mm-dd date. */
+export function daysUntil(date: string, now = Date.now()): number {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+  return Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
+}
+export function expiryLevel(kind: "puc" | "insurance" | "passing", date: string | null): Level {
+  if (!date) return "unknown";
+  const d = daysUntil(date);
+  if (d < 0) return "critical";
+  if (kind === "passing") return d <= PASSING_WARNING_DAYS ? "warning" : "ok";
+  return d <= PUC_INSURANCE_CRITICAL_DAYS ? "critical" : "ok";
+}
+export function vehicleAlerts(v: Vehicle) {
+  return ([["PUC", "puc", v.puc_expiry], ["Insurance", "insurance", v.insurance_expiry], ["Passing", "passing", v.passing_expiry]] as const)
+    .map(([label, kind, date]) => ({ label, date, level: expiryLevel(kind, date), days: date ? daysUntil(date) : null }));
+}
+export function vehicleLevel(v: Vehicle): Level {
+  const levels = vehicleAlerts(v).map((a) => a.level);
+  return levels.includes("critical") ? "critical" : levels.includes("warning") ? "warning" : levels.includes("unknown") ? "unknown" : "ok";
+}
+
+// ------------------------------------------------------- live thresholds
+export const thresholds = (demo: boolean) => ({ haltMs: demo ? 10_000 : 600_000, idleMs: demo ? 15_000 : 600_000 });
+
+// -------------------------------------------------------------- routes
+export function haversineKm(a: LatLng, b: LatLng): number {
+  const r = Math.PI / 180;
+  const h = Math.sin(((b[0] - a[0]) * r) / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(((b[1] - a[1]) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+export function siteRoute(s: Site): LatLng[] | null {
+  if (s.route && s.route.length > 1) return s.route;
+  if (s.lat == null || s.lng == null || s.crusher_lat == null || s.crusher_lng == null) return null;
+  return [[s.crusher_lat, s.crusher_lng], [s.lat, s.lng]];
+}
+/** Position at fraction t (0..1) along a polyline. */
+export function pointAlong(route: LatLng[], t: number): LatLng {
+  const legs = route.slice(1).map((p, i) => haversineKm(route[i], p));
+  let left = Math.min(1, Math.max(0, t)) * legs.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < legs.length; i++) {
+    if (left <= legs[i] || i === legs.length - 1) {
+      const f = legs[i] ? Math.min(1, left / legs[i]) : 0;
+      return [route[i][0] + (route[i + 1][0] - route[i][0]) * f, route[i][1] + (route[i + 1][1] - route[i][1]) * f];
+    }
+    left -= legs[i];
+  }
+  return route[0];
+}
+
+// -------------------------------------------------------------- login
+/** Short IDs such as LUNAR-01 are stored in Supabase Auth as lunar-01@lunar-erp.local */
+export const loginToEmail = (id: string) => (id.includes("@") ? id.trim() : `${id.trim()}@lunar-erp.local`).toLowerCase();
