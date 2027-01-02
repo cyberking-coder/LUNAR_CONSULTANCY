@@ -2,12 +2,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, ReceiptIndianRupee, Trash2 } from "lucide-react";
 import { ExcavatorTab } from "@/components/excavator-tab";
 import { GateTab } from "@/components/gate-tab";
 import { q, qWrite, useData } from "@/components/hooks";
 import { SiteForm } from "@/components/site-form";
-import { Badge, Button, Card, Confirm, Empty, Modal, PageShell, Progress, Stat, Tabs, Waiting } from "@/components/ui";
+import { Badge, btnClass, Button, Card, Confirm, Empty, Modal, PageShell, Progress, Stat, Tabs, Waiting } from "@/components/ui";
 import { m3ToBrass, pitVolumeM3, SQFT_PER_SQM } from "@/lib/domain";
 import { fmtDate, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
@@ -41,15 +41,15 @@ export function SiteView({ id }: { id: string }) {
   return (
     <PageShell title={site.name} wide
       sub={<span className="flex flex-wrap items-center gap-2">{clients.find((c) => c.id === site.client_id)?.name ?? "No client linked"}<Badge tone={site.status === "Active" ? "ok" : site.status === "On Hold" ? "warning" : "unknown"}>{site.status}</Badge></span>}
-      action={<span className="flex gap-2"><Button onClick={() => setEditing(true)}><Pencil size={16} /> Edit site</Button><Button kind="quiet" onClick={() => setDeleting(true)} aria-label="Delete site"><Trash2 size={18} /></Button></span>}>
+      action={<span className="flex flex-wrap gap-2"><Link href={`/documents/invoice?site=${id}`} className={btnClass("plain")}><ReceiptIndianRupee size={16} /> Monthly bill</Link><Button onClick={() => setEditing(true)}><Pencil size={16} /> Edit site</Button><Button kind="quiet" onClick={() => setDeleting(true)} aria-label="Delete site"><Trash2 size={18} /></Button></span>}>
       <Tabs label="Site sections" value={tab} onChange={setTab} tabs={[{ id: "overview", label: "Overview & Material Progress" }, { id: "gate", label: "Material & ANPR Gate Feed" }, { id: "excavator", label: "Excavator AI Monitor" }]} />
 
       {tab === "overview" && (
         <div className="space-y-4">
           <Card>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <p><span className="font-display text-5xl font-bold tabular-nums">{n1(progress.delivered_brass)}</span><span className="text-xl text-muted"> / {n1(site.target_brass)} brass delivered</span></p>
-              <p className="font-display text-3xl font-semibold tabular-nums">{pct}%</p>
+              <p><span className="font-mono text-4xl font-semibold tracking-tight sm:text-5xl tabular-nums">{n1(progress.delivered_brass)}</span><span className="text-xl text-muted"> / {n1(site.target_brass)} brass delivered</span></p>
+              <p className="font-mono text-2xl font-semibold tabular-nums">{pct}%</p>
             </div>
             <Progress label="Material delivered" value={progress.delivered_brass} max={site.target_brass} />
             <p className="mt-3 text-muted">{progress.delivered_brass > site.target_brass ? `${n1(progress.delivered_brass - site.target_brass)} brass over target` : left === 0 ? "Target reached" : `${n1(left)} brass still to come`} · {progress.load_count} loads received</p>
@@ -81,7 +81,7 @@ export function SiteView({ id }: { id: string }) {
 
       <Modal title="Edit site" open={editing} onClose={() => setEditing(false)}><SiteForm site={site} clients={clients} onSaved={() => { setEditing(false); reload(); }} /></Modal>
       {deleting && <Confirm title="Delete this site?" label="Delete site" onClose={() => setDeleting(false)}
-        body={progress.load_count + progress.excavation_trips > 0 ? "This site has truck loads recorded, so it can't be deleted. Set its status to Completed instead." : `${site.name}, its cameras and its excavators will be removed.`}
+        body={progress.load_count + progress.excavation_trips > 0 ? "This site has truck loads recorded, so it can't be deleted. Set its status to Completed instead." : `${site.name}, its camera and its excavators will be removed.`}
         onConfirm={async () => { await qWrite(db().from("sites").delete().eq("id", id).select("id")); router.push("/sites"); }} />}
     </PageShell>
   );

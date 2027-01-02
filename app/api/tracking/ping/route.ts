@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { fail, isUuid, requireRole } from "@/lib/auth";
+import { fail, isUuid, requireUser } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/server";
 
 /** Body: { vehicleId, lat, lng, speedKmh?, accuracy? } */
 export async function POST(request: Request) {
-  const p = await requireRole("Admin", "Site Manager", "Operator");
+  const p = await requireUser();
   if (p instanceof NextResponse) return p;
   const b = await request.json().catch(() => null);
   const ok = b && isUuid(b.vehicleId) && Number.isFinite(b.lat) && Math.abs(b.lat) <= 90 && Number.isFinite(b.lng) && Math.abs(b.lng) <= 180;

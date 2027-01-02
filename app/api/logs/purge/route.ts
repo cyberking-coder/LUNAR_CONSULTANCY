@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
-import { fail, requireRole } from "@/lib/auth";
+import { fail, requireUser } from "@/lib/auth";
 import { BUCKET, saveFile } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
 
@@ -11,7 +11,7 @@ const cutoffFor = (days: unknown) => {
 
 /** What a purge would remove: ?days=7 */
 export async function GET(request: Request) {
-  const p = await requireRole("Admin");
+  const p = await requireUser();
   if (p instanceof NextResponse) return p;
   const cutoff = cutoffFor(new URL(request.url).searchParams.get("days"));
   if (!cutoff) return fail(400, "days must be 1 or more.");
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
  * to Storage, then deletes them. Loads, challans, bills and reports are never touched.
  */
 export async function POST(request: Request) {
-  const p = await requireRole("Admin");
+  const p = await requireUser();
   if (p instanceof NextResponse) return p;
   const b = await request.json().catch(() => ({}));
   const cutoff = cutoffFor(b.days);

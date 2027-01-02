@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { fail, isUuid, requireRole } from "@/lib/auth";
-import { BUCKET, generateChallan } from "@/lib/storage";
+import { fail, isUuid, requireUser } from "@/lib/auth";
+import { generateChallan, removeFiles } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 /** Manual override of material / quantity. Reprints the challan. Billed loads are locked. */
 export async function PATCH(request: Request, { params }: Ctx) {
-  const p = await requireRole("Admin", "Site Manager");
+  const p = await requireUser();
   if (p instanceof NextResponse) return p;
   const { id } = await params;
   const b = await request.json().catch(() => ({}));
@@ -36,7 +36,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
 
 /** Remove a wrong scan. Unbilled loads only. */
 export async function DELETE(_: Request, { params }: Ctx) {
-  const p = await requireRole("Admin");
+  const p = await requireUser();
   if (p instanceof NextResponse) return p;
   const { id } = await params;
   if (!isUuid(id)) return fail(404, "Load not found.");
@@ -45,9 +45,6 @@ export async function DELETE(_: Request, { params }: Ctx) {
   if (error) return fail(500, error.message);
   if (!data.length) return fail(409, "This load is already billed, so it can't be deleted.");
   const paths = [data[0].challan_path, data[0].snapshot_path].filter(Boolean) as string[];
-  if (paths.length) {
-    await db.storage.from(BUCKET).remove(paths);
-    await db.from("documents").delete().in("path", paths);
-  }
+  if (paths.length) await removeFiles(db, paths);
   return NextResponse.json({ ok: true });
 }

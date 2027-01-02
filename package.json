@@ -15,9 +15,11 @@
   "dependencies": {
     "@fontsource/barlow": "^6.0.2",
     "@fontsource/barlow-condensed": "^6.0.2",
+    "@fontsource/jetbrains-mono": "^6.0.3",
     "@gutenye/ocr-models": "^1.4.2",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
+    "framer-motion": "^15.1.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "leaflet": "^1.9.4",

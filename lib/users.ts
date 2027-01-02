@@ -1,8 +1,6 @@
 import "server-only";
-import type { Role } from "./types";
 
-const ROLES: Role[] = ["Admin", "Site Manager", "Operator"];
-type Checked = { loginId?: string; password?: string; fullName?: string; role?: Role };
+type Checked = { loginId?: string; password?: string; fullName?: string };
 
 /** Validates the fields that were sent. With `all`, every field is required. */
 export function checkUser(b: Record<string, unknown>, all: boolean): Checked | { error: string } {
@@ -18,9 +16,5 @@ export function checkUser(b: Record<string, unknown>, all: boolean): Checked | {
     out.password = pw;
   }
   if (all || b.fullName !== undefined) out.fullName = String(b.fullName ?? "").trim().slice(0, 80);
-  if (all || b.role !== undefined) {
-    if (!ROLES.includes(b.role as Role)) return { error: "Choose a role." };
-    out.role = b.role as Role;
-  }
   return out;
 }

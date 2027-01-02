@@ -9,6 +9,15 @@ export const areaToBrass = (areaSqft: number, thicknessIn: number) => (areaSqft 
 export const pitVolumeM3 = (s: Pick<Site, "exc_length_m" | "exc_breadth_m" | "exc_depth_m">) =>
   s.exc_length_m * s.exc_breadth_m * s.exc_depth_m;
 
+/** "Site A" finds the site with code SITE-A, or the only site with "Site A" in its name. */
+export function findSite<T extends { name: string; code: string }>(sites: T[], text: string): T | undefined {
+  const key = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const want = key(text);
+  const exact = sites.find((s) => key(s.code) === want) ?? sites.find((s) => key(s.name) === want);
+  const partial = sites.filter((s) => want && key(s.name).includes(want));
+  return exact ?? (partial.length === 1 ? partial[0] : undefined);
+}
+
 // ------------------------------------------------------- number plates
 const DIGIT: Record<string, string> = { O: "0", Q: "0", D: "0", I: "1", L: "1", Z: "2", S: "5", B: "8", G: "6" };
 const LETTER: Record<string, string> = { "0": "O", "1": "I", "2": "Z", "5": "S", "8": "B", "6": "G" };
@@ -100,6 +109,13 @@ export function pointAlong(route: LatLng[], t: number): LatLng {
     left -= legs[i];
   }
   return route[0];
+}
+
+/** Compass direction from a to b, degrees clockwise from north. */
+export function bearing(a: LatLng, b: LatLng): number {
+  const r = Math.PI / 180, dl = (b[1] - a[1]) * r;
+  const y = Math.sin(dl) * Math.cos(b[0] * r), x = Math.cos(a[0] * r) * Math.sin(b[0] * r) - Math.sin(a[0] * r) * Math.cos(b[0] * r) * Math.cos(dl);
+  return (Math.atan2(y, x) / r + 360) % 360;
 }
 
 // -------------------------------------------------------------- login

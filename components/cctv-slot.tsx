@@ -62,7 +62,7 @@ export function CctvSlot({ slot, state, onMotion, onSaved }: { slot: CameraSlot;
 
   return (
     <div className="min-w-0">
-      <div className="relative aspect-video overflow-hidden rounded-lg bg-[#17191c] text-white">
+      <div className="relative aspect-video overflow-hidden rounded-sm border border-line bg-black text-white">
         {clip || live ? <video ref={video} src={clip || undefined} autoPlay muted loop playsInline className="size-full object-cover" />
           // eslint-disable-next-line @next/next/no-img-element -- MJPEG camera stream, cannot go through the image optimiser
           : streamOk ? <img ref={img} src={slot.stream_url} alt={`${slot.label} live view`} onError={() => setBroken(slot.stream_url)} className="size-full object-cover" />

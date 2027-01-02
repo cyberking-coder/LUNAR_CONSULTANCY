@@ -64,10 +64,10 @@ export function ManualGate() {
   return (
     <div className="space-y-4">
       {done && <Banner tone="ok"><b>{done.challanNo} saved.</b> {done.plateNumber}, {n1(done.brass)} brass of {done.material}.</Banner>}
-      <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-[#17191c] text-white">
+      <div className="relative aspect-[4/3] overflow-hidden rounded-sm bg-black text-white">
         {/* eslint-disable-next-line @next/next/no-img-element -- local data URL */}
         {photo ? <img src={photo} alt="Captured truck" className="size-full object-contain" /> : stream ? <video ref={video} autoPlay playsInline muted className="size-full object-cover" />
-          : <div className="grid size-full place-items-center p-6 text-center"><button onClick={start} className="inline-flex min-h-12 items-center gap-2 rounded-lg bg-accent px-5 font-semibold text-[#17191c]"><Camera size={20} /> Start camera</button></div>}
+          : <div className="grid size-full place-items-center p-6 text-center"><Button kind="primary" onClick={start}><Camera size={20} /> Start camera</Button></div>}
       </div>
       {camError && <p role="alert" className="text-sm text-crit">{camError}</p>}
       <div className="flex gap-2">
@@ -85,7 +85,7 @@ export function ManualGate() {
               window.scrollTo({ top: 0, behavior: "smooth" });
             } catch (err) { toast(err instanceof ApiError && err.code === "UNKNOWN_VEHICLE" ? "This truck isn't registered. Enter its load in brass." : (err as Error).message, "error"); } finally { setBusy(false); }
           }}>
-            <div><p className="mb-2 text-sm font-medium">Confirm the number plate</p><div className="flex flex-wrap gap-2">{data.vehicles.slice(0, 12).map((v) => <button type="button" key={v.id} aria-pressed={v.plate === normal} onClick={() => { setPlate(v.plate); setMaterial(""); }} className={`min-h-11 rounded p-1 ${v.plate === normal ? "bg-ink/15 ring-2 ring-ink" : ""}`}><Plate>{v.plate}</Plate></button>)}</div></div>
+            <div><p className="mb-2 text-sm font-medium">Confirm the number plate</p><div className="flex flex-wrap gap-2">{data.vehicles.slice(0, 12).map((v) => <button type="button" key={v.id} aria-pressed={v.plate === normal} onClick={() => { setPlate(v.plate); setMaterial(""); }} className={`min-h-11 rounded p-1 ${v.plate === normal ? "ring-2 ring-accent" : ""}`}><Plate>{v.plate}</Plate></button>)}</div></div>
             <Field label="Or type it" hint={plate && !normal ? "Enter a full plate, for example MH 12 CT 0705" : undefined}><Input value={plate} onChange={(e) => setPlate(e.target.value)} required autoCapitalize="characters" autoComplete="off" spellCheck={false} /></Field>
             {normal && !vehicle && <Field label="Load (brass)" hint="Not in Vehicle Master, so its capacity isn't known."><NumberInput required min={0.1} max={50} value={brass} onChange={(e) => setBrass(e.target.value)} /></Field>}
             <Field label="Material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: vehicle ? `${vehicle.default_material} (vehicle default)` : "Vehicle default" }, ...supply.map((m) => ({ value: m, label: m }))]} /></Field>

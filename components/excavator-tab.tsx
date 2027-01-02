@@ -5,6 +5,7 @@ import { m3ToBrass, pitVolumeM3, thresholds } from "@/lib/domain";
 import { duration, fmtDate, fmtDateTime, n1, shortDuration } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { CameraSlot, ExcavationLoad, Machine, MachineState, Site, SiteProgress, Vehicle } from "@/lib/types";
+import { ExcavatorView } from "./excavator-view";
 import { CctvSlot, type Motion } from "./cctv-slot";
 import { q, qWrite, useData, useNow } from "./hooks";
 import { useDemoMode, useToast } from "./providers";
@@ -126,6 +127,7 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title={m.name} action={<Badge tone={m.state === "Working" ? "ok" : m.state === "Idle" ? "warning" : "unknown"}>{m.state === "Idle" ? "Not Working (Idle)" : m.state === "Off" ? "Shift ended" : "Working"}</Badge>}>
+          <ExcavatorView state={m.state} idleFor={m.state === "Idle" ? duration(idleNow) : ""} />
           <div className="grid grid-cols-3 gap-2" role="group" aria-label="Machine state">
             {([["Working", "Working"], ["Idle", "Not Working"], ["Off", "End shift"]] as const).map(([s, label]) => <ActionButton key={s} kind={m.state === s ? "primary" : "plain"} aria-pressed={m.state === s} className="px-2" action={() => setState(s)}>{label}</ActionButton>)}
           </div>
@@ -141,7 +143,7 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
         </Card>
 
         <Card title="Murrum / mud going out">
-          <div className="mb-2 flex items-baseline justify-between gap-2"><p><span className="font-display text-4xl font-bold tabular-nums">{n1(left)}</span> <span className="text-muted">brass left of {n1(pit)}</span></p><p className="text-muted">{progress.excavation_trips} trucks</p></div>
+          <div className="mb-2 flex items-baseline justify-between gap-2"><p><span className="font-mono text-3xl font-semibold tabular-nums">{n1(left)}</span> <span className="text-muted">brass left of {n1(pit)}</span></p><p className="text-muted">{progress.excavation_trips} trucks</p></div>
           <Progress label="Murrum removed" value={progress.excavated_brass} max={pit} />
           <div className="mt-4 flex items-end gap-2">
             <div className="min-w-0 flex-1"><Field label="Truck leaving"><Select value={plate} onChange={(e) => setPlate(e.target.value)} options={vehicles.map((v) => ({ value: v.plate, label: `${v.plate} · ${n1(v.capacity_brass)} brass` }))} /></Field></div>
@@ -166,7 +168,7 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
 
         <Card title="Task timer">
           <Input aria-label="Task name" key={m.task_title} defaultValue={m.task_title} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== m.task_title) update({ task_title: v }).catch((er: Error) => toast(er.message, "error")); }} />
-          <p role="timer" className="my-4 font-display text-6xl font-bold tabular-nums">{duration(taskSecs)}</p>
+          <p role="timer" className="my-4 font-mono text-5xl font-semibold tabular-nums">{duration(taskSecs)}</p>
           <div className="flex gap-2">
             {m.task_started_at
               ? <ActionButton kind="primary" action={() => update({ task_started_at: null, task_seconds: Math.round(taskSecs) })}><Pause size={18} /> Pause</ActionButton>

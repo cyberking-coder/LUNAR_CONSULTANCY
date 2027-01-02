@@ -7,7 +7,7 @@ import { db } from "@/lib/supabase/client";
 import type { Doc, LogStats, MonthlyReport, Site } from "@/lib/types";
 import { api, q, useData } from "./hooks";
 import { useMaterials } from "./materials";
-import { useProfile, useToast } from "./providers";
+import { useToast } from "./providers";
 import { ActionButton, btnClass, Button, Card, Empty, Field, Input, Modal, Select, Stat, Table, Waiting } from "./ui";
 
 /** Horizontal bars with the value at the end of each bar. */
@@ -31,7 +31,6 @@ function Bars({ rows, unit, label }: { rows: { name: string; value: number; colo
 }
 
 export function ReportsTab() {
-  const { role } = useProfile();
   const { color } = useMaterials();
   const toast = useToast();
   const [month, setMonth] = useState(thisMonth);
@@ -49,7 +48,7 @@ export function ReportsTab() {
         <div className="w-44"><Field label="Month"><Input type="month" defaultValue={month} max={thisMonth()} placeholder="2026-12" onChange={(e) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)) setMonth(e.target.value); }} /></Field></div>
         <div className="w-60"><Field label="Site"><Select value={site} onChange={(e) => setSite(e.target.value)} options={[{ value: "", label: "All sites" }, ...(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))]} /></Field></div>
         <span className="flex-1" />
-        {role === "Admin" && <Button onClick={() => setPurging(true)}><Archive size={18} /> Archive & Purge Raw Logs</Button>}
+        <Button onClick={() => setPurging(true)}><Archive size={18} /> Archive & Purge Raw Logs</Button>
         <ActionButton kind="primary" disabled={!r} action={async () => { await api("/api/reports/monthly", "POST", { month, siteId: site || undefined }); await files.reload(); toast(`${fmtMonth(month)} report saved below`); }}><FileDown size={18} /> Export Monthly PDF Report</ActionButton>
       </div>
       {!r ? <Waiting error={error} retry={reload} /> : <>

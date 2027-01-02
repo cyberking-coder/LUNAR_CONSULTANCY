@@ -20,7 +20,7 @@ export function SetupScreen({ missing }: { missing: string[] }) {
       <ol className="mt-8 list-decimal space-y-4 pl-5 marker:font-semibold">
         <li>In Supabase, open <b>SQL Editor</b>, paste all of <code className={code}>supabase/schema.sql</code> and select <b>Run</b>.</li>
         <li>Copy <code className={code}>.env.local.example</code> to <code className={code}>.env.local</code>, then fill it in from <b>Project Settings &gt; API</b>.</li>
-        <li>Create your first login: <code className={code}>npm run create-user -- LUNAR-01 Admin &quot;Your Name&quot;</code></li>
+        <li>Create your first login: <code className={code}>npm run create-user -- LUNAR-01 &quot;Your Name&quot;</code></li>
         <li>Restart with <code className={code}>npm run dev</code>. For a production copy, run <code className={code}>npm run build</code> again first.</li>
       </ol>
       <p className="mt-8 text-sm text-muted">README.md has the full guide, including connecting your phone camera.</p>

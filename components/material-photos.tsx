@@ -6,8 +6,8 @@ import { db } from "@/lib/supabase/client";
 import { q, qWrite, useData } from "./hooks";
 import { MaterialTag, useMaterials } from "./materials";
 import { useToast } from "./providers";
-import { useCamera } from "./use-camera";
-import { ActionButton, Badge, Banner, Button, Card, Field, Select, Waiting } from "./ui";
+import { onPhone, useCamera } from "./use-camera";
+import { ActionButton, Badge, Banner, btnClass, Button, Card, Field, Select, Waiting } from "./ui";
 
 const EMPTY = "__empty";
 const GOOD = 5; // photos per material before recognition is dependable
@@ -46,10 +46,10 @@ export function MaterialPhotos() {
       <Card title="Add photos">
         <div className="space-y-4">
           <Field label="What is in the picture?"><Select value={target} onChange={(e) => setChoice(e.target.value)} options={[...supply.map((m) => ({ value: m, label: m })), { value: EMPTY, label: "Empty gate (no material)" }]} /></Field>
-          <div className="relative grid aspect-[4/3] place-items-center overflow-hidden rounded-lg bg-[#17191c] text-white">
+          <div className="relative grid aspect-[4/3] place-items-center overflow-hidden rounded-sm bg-black text-white">
             <video ref={attach} autoPlay playsInline muted className="absolute inset-0 size-full object-cover" />
             {stream ? <><span className="pointer-events-none absolute inset-[20%] rounded border-2 border-dashed border-white" />{guess && <span className="absolute bottom-2 left-2 rounded bg-black/75 px-2 py-1 text-sm">{guess}</span>}</>
-              : <button onClick={() => void start()} className="z-1 inline-flex min-h-12 items-center gap-2 rounded-lg bg-accent px-5 font-semibold text-[#17191c]"><Camera size={20} /> Start camera</button>}
+              : <button onClick={() => void start(onPhone() ? "phone" : "laptop")} className={`z-1 ${btnClass("primary")}`}><Camera size={20} /> Start camera</button>}
           </div>
           {camError && <p role="alert" className="text-sm text-crit">{camError}</p>}
           <p className="text-sm text-muted">{target === EMPTY ? "Show the gate with no truck or material in it." : "Fill the dashed box with the material."} Use the gate camera from its usual position and distance.</p>

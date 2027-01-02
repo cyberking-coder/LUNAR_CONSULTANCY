@@ -1,14 +1,14 @@
-// npm run create-user -- <USER-ID or email> <role> ["Full name"]
+// npm run create-user -- <USER-ID or email> ["Full name"]
 // Asks for the password so it does not end up in your shell history.
-// Running it again for an existing ID resets that user's password, role and name.
+// Running it again for an existing ID resets that login's password and name.
 import { createClient } from "@supabase/supabase-js";
 import { createInterface } from "node:readline/promises";
 
-const ROLES = ["Admin", "Site Manager", "Operator"];
-const [id, roleArg, name = ""] = process.argv.slice(2);
-const role = ROLES.find((r) => r.toLowerCase() === roleArg?.toLowerCase());
-if (!id || !role) {
-  console.error(`Usage: npm run create-user -- LUNAR-01 Admin "Your Name"\nRoles: ${ROLES.join(", ")}`);
+const [id, ...rest] = process.argv.slice(2);
+const role = "Admin"; // every login has full access
+const name = rest.filter((w) => w !== role).join(" "); // older instructions had "Admin" before the name
+if (!id) {
+  console.error(`Usage: npm run create-user -- LUNAR-01 "Your Name"`);
   process.exit(1);
 }
 const { NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key } = process.env;
@@ -46,7 +46,7 @@ if (error) {
 }
 const { error: pErr } = await db.from("profiles").update({ role, ...(name && { full_name: name }) }).eq("id", data.user.id);
 if (pErr) {
-  console.error("User saved, but the role was not:", pErr.message);
+  console.error("User saved, but it has no access yet:", pErr.message);
   process.exit(1);
 }
-console.log(`${existing ? "Updated" : "Created"} ${role} "${loginId}". Sign in at /login with this ID.`);
+console.log(`${existing ? "Updated" : "Created"} "${loginId}". Sign in at /login with this ID.`);

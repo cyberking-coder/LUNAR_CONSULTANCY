@@ -20,16 +20,16 @@ export function MaterialsSettings() {
   const refresh = async () => { await Promise.all([reload(), shared.reload()]); };
   return (
     <Card title="Materials & Rates" action={<Button small kind="primary" onClick={() => setEditing("new")}><Plus size={16} /> Add material</Button>}>
-      <Table head={["Material", "Rate per brass", "GST", "Used for", ""]}>{data.map((x) => (
+      <Table head={["Material", "Rate per brass", "Used for", ""]}>{data.map((x) => (
         <tr key={x.material}>
           <td className="font-medium"><MaterialTag>{x.material}</MaterialTag>{!x.active && <span className="ml-2"><Badge icon={false}>Hidden</Badge></span>}</td>
-          <td className="tabular-nums">{inr(x.rate_per_brass)}</td><td>{x.gst_percent}%</td><td className="text-muted">{x.kind === "excavation" ? "Excavation" : "Deliveries"}</td>
+          <td className="tabular-nums">{inr(x.rate_per_brass)}</td><td className="text-muted">{x.kind === "excavation" ? "Excavation" : "Deliveries"}</td>
           <td><span className="flex justify-end"><Button small kind="quiet" aria-label={`Edit ${x.material}`} onClick={() => setEditing(x)}><Pencil size={17} /></Button>{x.kind === "supply" && <Button small kind="quiet" aria-label={`Delete ${x.material}`} onClick={() => setDeleting(x)}><Trash2 size={17} /></Button>}</span></td>
         </tr>))}</Table>
-      <p className="mt-4 text-sm text-muted">New rates apply to new bills only. The starting rates and GST are examples, so confirm them with your accountant.</p>
+      <p className="mt-4 text-sm text-muted">New rates apply to new invoices only. CGST and SGST are set in Company Profile. The starting rates are examples.</p>
       <Modal title={m ? `Edit ${m.material}` : "Add material"} open={!!editing} onClose={() => setEditing(null)}>
         <Form submit={m ? "Save changes" : "Add material"} onSubmit={async (f) => {
-          const row: Record<string, unknown> = { material: String(f.get("material")).trim(), rate_per_brass: Number(f.get("rate")), gst_percent: Number(f.get("gst")) };
+          const row: Record<string, unknown> = { material: String(f.get("material")).trim(), rate_per_brass: Number(f.get("rate")) };
           if (!row.material) throw new Error("Enter a name.");
           if (m) { if (m.kind === "supply") row.active = f.has("active"); await qWrite(db().from("material_rates").update(row).eq("material", m.material).select("material")); }
           else {
@@ -39,9 +39,8 @@ export function MaterialsSettings() {
           }
           setEditing(null); await refresh(); toast(m ? "Material updated" : "Material added");
         }}>
-          <Field label="Name" wide hint={m ? "Renaming also updates your trucks and past loads. Bills and PDFs already made keep the old name." : undefined}><Input name="material" required maxLength={60} defaultValue={m?.material} /></Field>
+          <Field label="Name" wide hint={m ? "Renaming also updates your trucks and past loads. Invoices already saved keep the old name." : undefined}><Input name="material" required maxLength={60} defaultValue={m?.material} /></Field>
           <Field label="Rate per brass (₹)"><NumberInput name="rate" required defaultValue={m?.rate_per_brass} /></Field>
-          <Field label="GST %"><NumberInput name="gst" required max={100} defaultValue={m?.gst_percent ?? 5} /></Field>
           {m?.kind === "supply" && <label className="flex min-h-11 items-center gap-3 sm:col-span-2"><input type="checkbox" name="active" defaultChecked={m.active} className="size-5 accent-[var(--accent)]" /> Show in lists</label>}
         </Form>
       </Modal>

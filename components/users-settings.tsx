@@ -5,7 +5,7 @@ import { db } from "@/lib/supabase/client";
 import type { Profile } from "@/lib/types";
 import { api, q, useData } from "./hooks";
 import { useProfile, useToast } from "./providers";
-import { Badge, Button, Card, Confirm, Field, Form, Input, Modal, Select, Waiting } from "./ui";
+import { Badge, Button, Card, Confirm, Field, Form, Input, Modal, Waiting } from "./ui";
 
 export function UsersSettings() {
   const me = useProfile();
@@ -20,14 +20,14 @@ export function UsersSettings() {
       <ul className="divide-y divide-line">{data.map((x) => (
         <li key={x.id} className="flex flex-wrap items-center gap-3 py-3">
           <span className="min-w-0 flex-1 basis-44"><b className="break-all">{x.login_id}</b>{x.id === me.id && <span className="text-muted"> (you)</span>}<span className="block text-muted">{x.full_name || "No name"}</span></span>
-          <Badge tone={x.role ? "ok" : "warning"} icon={false}>{x.role ?? "No role, no access"}</Badge>
+          <Badge tone={x.role ? "ok" : "warning"} icon={false}>{x.role ? "Full access" : "No access"}</Badge>
           <span className="flex"><Button small kind="quiet" aria-label={`Edit ${x.login_id}`} onClick={() => setEditing(x)}><Pencil size={17} /></Button>
             <Button small kind="quiet" aria-label={`Delete ${x.login_id}`} disabled={x.id === me.id} onClick={() => setDeleting(x)}><Trash2 size={17} /></Button></span>
         </li>))}</ul>
       <Modal title={u ? `Edit ${u.login_id}` : "Add login"} open={!!editing} onClose={() => setEditing(null)}>
         <Form submit={u ? "Save changes" : "Add login"} onSubmit={async (f) => {
           const password = String(f.get("password"));
-          const body = { loginId: f.get("loginId"), fullName: f.get("fullName"), role: f.get("role"), ...(password && { password }) };
+          const body = { loginId: f.get("loginId"), fullName: f.get("fullName"), ...(password && { password }) };
           if (u) await api(`/api/users/${u.id}`, "PATCH", body); else await api("/api/users", "POST", body);
           setEditing(null);
           // Your own name and ID are shown around the app, so load them again.
@@ -37,7 +37,7 @@ export function UsersSettings() {
           <Field label="User ID" hint="What this person types to sign in"><Input name="loginId" required defaultValue={u?.login_id} autoCapitalize="none" autoComplete="off" spellCheck={false} /></Field>
           <Field label="Name"><Input name="fullName" defaultValue={u?.full_name} autoComplete="off" /></Field>
           <Field label={u ? "New password" : "Password"} hint={u ? "Leave empty to keep the current one" : "At least 8 characters"}><Input name="password" type="password" minLength={8} required={!u} autoComplete="new-password" /></Field>
-          <Field label="Role"><Select name="role" defaultValue={u?.role ?? "Operator"} options={["Admin", "Site Manager", "Operator"]} /></Field>
+          <p className="text-sm text-muted sm:col-span-2">Every login has full access, including bills and deleting records.{u && !u.role && " Saving gives this login access."}</p>
         </Form>
       </Modal>
       {deleting && <Confirm title={`Delete ${deleting.login_id}?`} label="Delete login" onClose={() => setDeleting(null)} body="This person won't be able to sign in any more. Loads they recorded stay."

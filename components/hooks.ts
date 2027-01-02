@@ -46,15 +46,15 @@ export async function q<T>(query: PromiseLike<{ data: unknown; error: { message:
   if (error) {
     if (error.code === "23503") throw new Error("Other records depend on this one, so it can't be deleted.");
     if (error.code === "23505") throw new Error("That already exists. Use a different value.");
-    if (error.code === "42501") throw new Error("Your role does not allow this.");
+    if (error.code === "42501") throw new Error("This login has no access to that.");
     throw new Error(error.message);
   }
   return data as T;
 }
-/** For update/delete with .select("id"): security rules hide rows silently, so zero rows means "not allowed". */
+/** For update/delete with .select("id"): security rules hide rows silently, so zero rows means it wasn't saved. */
 export async function qWrite(query: PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }>) {
   const rows = await q<unknown[]>(query);
-  if (!rows?.length) throw new Error("Nothing was changed. Your role may not allow this.");
+  if (!rows?.length) throw new Error("Nothing was changed. It may have been deleted. Reload the page.");
 }
 
 export class ApiError extends Error {

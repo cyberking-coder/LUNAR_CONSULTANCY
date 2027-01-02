@@ -3,7 +3,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { Mail, MapPin, Pencil, Phone, Plus, Trash2 } from "lucide-react";
 import { q, qWrite, useData } from "@/components/hooks";
-import { useProfile } from "@/components/providers";
 import { Badge, Button, Confirm, Empty, Field, Form, Input, Modal, PageShell, Waiting } from "@/components/ui";
 import type { Level } from "@/lib/domain";
 import { inr } from "@/lib/format";
@@ -13,7 +12,6 @@ import type { Client, ClientSummary, PaymentStatus, Site } from "@/lib/types";
 const TONE: Record<PaymentStatus, Level> = { Paid: "ok", Partial: "warning", Pending: "critical", "No bills": "unknown" };
 
 export default function ClientsPage() {
-  const admin = useProfile().role === "Admin";
   const [editing, setEditing] = useState<Client | "new" | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
   const { data, error, reload } = useData("clients", async () => {
@@ -26,17 +24,17 @@ export default function ClientsPage() {
   });
   const c = editing === "new" ? undefined : editing ?? undefined;
   return (
-    <PageShell title="Clients" action={admin && <Button kind="primary" onClick={() => setEditing("new")}><Plus size={18} /> Add client</Button>}>
+    <PageShell title="Clients" action={<Button kind="primary" onClick={() => setEditing("new")}><Plus size={18} /> Add client</Button>}>
       {!data ? <Waiting error={error} retry={reload} /> : !data.clients.length ? <Empty>No clients yet. Add one, then link it to a site.</Empty> : (
         <ul className="space-y-3">
           {data.clients.map((x) => {
             const s = data.summary.find((y) => y.client_id === x.id);
             const sites = data.sites.filter((y) => y.client_id === x.id);
             return (
-              <li key={x.id} className="rounded-xl border border-line bg-card p-4 sm:p-5">
+              <li key={x.id} className="bracket rounded-sm border border-line bg-card p-4 sm:p-5">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-2xl">{x.name}</h2>{s && <Badge tone={TONE[s.payment_status]}>{s.payment_status}</Badge>}
-                  {admin && <span className="ml-auto flex"><Button small kind="quiet" onClick={() => setEditing(x)} aria-label={`Edit ${x.name}`}><Pencil size={17} /></Button><Button small kind="quiet" onClick={() => setDeleting(x)} aria-label={`Delete ${x.name}`}><Trash2 size={17} /></Button></span>}
+                  <span className="ml-auto flex"><Button small kind="quiet" onClick={() => setEditing(x)} aria-label={`Edit ${x.name}`}><Pencil size={17} /></Button><Button small kind="quiet" onClick={() => setDeleting(x)} aria-label={`Delete ${x.name}`}><Trash2 size={17} /></Button></span>
                 </div>
                 <div className="mt-2 grid gap-x-8 gap-y-4 sm:grid-cols-[1fr_auto]">
                   <div className="space-y-1 text-muted">
@@ -44,10 +42,11 @@ export default function ClientsPage() {
                     {x.phone && <p><a href={`tel:${x.phone.replace(/\s/g, "")}`} className="inline-flex items-center gap-2 hover:text-ink"><Phone size={15} /> {x.phone}</a></p>}
                     {x.email && <p><a href={`mailto:${x.email}`} className="inline-flex items-center gap-2 break-all hover:text-ink"><Mail size={15} className="shrink-0" /> {x.email}</a></p>}
                     {x.address && <p className="flex items-start gap-2"><MapPin size={15} className="mt-1 shrink-0" /> {x.address}</p>}
+                    {x.gstin && <p>GSTIN <span className="font-mono text-sm text-ink">{x.gstin}</span></p>}
                   </div>
                   <dl className="flex gap-8 sm:text-right">
-                    <div><dt className="text-sm text-muted">Total billed</dt><dd className="font-display text-2xl font-semibold tabular-nums">{inr(s?.total_billed ?? 0)}</dd></div>
-                    <div><dt className="text-sm text-muted">Pending balance</dt><dd className="font-display text-2xl font-semibold tabular-nums">{inr(s?.balance ?? 0)}</dd></div>
+                    <div><dt className="text-sm text-muted">Total billed</dt><dd className="font-mono text-xl font-semibold tabular-nums">{inr(s?.total_billed ?? 0)}</dd></div>
+                    <div><dt className="text-sm text-muted">Pending balance</dt><dd className="font-mono text-xl font-semibold tabular-nums">{inr(s?.balance ?? 0)}</dd></div>
                   </dl>
                 </div>
                 <p className="mt-3 border-t border-line pt-3 text-sm"><span className="text-muted">{sites.length} linked {sites.length === 1 ? "site" : "sites"}{sites.length > 0 && ": "}</span>
@@ -60,6 +59,8 @@ export default function ClientsPage() {
       <Modal title={c ? "Edit client" : "Add client"} open={!!editing} onClose={() => setEditing(null)}>
         <Form submit={c ? "Save changes" : "Add client"} onSubmit={async (f) => {
           const row = Object.fromEntries(["name", "contact_person", "phone", "email", "address"].map((k) => [k, String(f.get(k) ?? "").trim()]));
+          row.gstin = String(f.get("gstin") ?? "").trim().toUpperCase();
+          if (row.gstin && !/^[0-9A-Z]{15}$/.test(row.gstin)) throw new Error("A GSTIN has 15 letters and numbers.");
           if (c) await qWrite(db().from("clients").update(row).eq("id", c.id).select("id")); else await q(db().from("clients").insert(row));
           setEditing(null); reload();
         }}>
@@ -68,6 +69,7 @@ export default function ClientsPage() {
           <Field label="Phone"><Input name="phone" type="tel" defaultValue={c?.phone} /></Field>
           <Field label="Email" wide><Input name="email" type="email" defaultValue={c?.email} /></Field>
           <Field label="Address" wide><Input name="address" defaultValue={c?.address} /></Field>
+          <Field label="GSTIN" wide hint="Printed on this client's invoices"><Input name="gstin" maxLength={15} defaultValue={c?.gstin} autoCapitalize="characters" spellCheck={false} className="font-mono uppercase" /></Field>
           <p className="text-sm text-muted sm:col-span-2">Link a client to a site from the site&apos;s Edit form. Billed and balance figures come from its bills.</p>
         </Form>
       </Modal>

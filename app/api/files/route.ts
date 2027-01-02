@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { fail, requireRole } from "@/lib/auth";
+import { fail, requireUser } from "@/lib/auth";
 import { signedUrl } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
 
 /** Opens a stored file (snapshot, monthly report, archive) through a 5-minute signed link. */
 export async function GET(request: Request) {
-  const p = await requireRole("Admin", "Site Manager");
+  const p = await requireUser();
   if (p instanceof NextResponse) return p;
   const url = new URL(request.url);
   const path = url.searchParams.get("path") ?? "";

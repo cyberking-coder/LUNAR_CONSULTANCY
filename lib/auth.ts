@@ -2,7 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { missingEnv } from "@/lib/env";
 import { userDb } from "@/lib/supabase/server";
-import type { Profile, Role } from "@/lib/types";
+import type { Profile } from "@/lib/types";
 
 export const fail = (status: number, error: string, extra: object = {}) => NextResponse.json({ error, ...extra }, { status });
 
@@ -16,12 +16,12 @@ export async function currentProfile(): Promise<Profile | null> {
 }
 
 /** API guard: returns the profile, or the error response to send. */
-export async function requireRole(...roles: Role[]): Promise<Profile | NextResponse> {
+export async function requireUser(): Promise<Profile | NextResponse> {
   const missing = missingEnv().filter((k) => k !== "ANPR_WEBHOOK_SECRET");
   if (missing.length) return fail(503, `The server is missing settings: ${missing.join(", ")}`);
   const p = await currentProfile();
   if (!p) return fail(401, "Please sign in.");
-  if (!p.role || !roles.includes(p.role)) return fail(403, "Your role does not allow this.");
+  if (!p.role) return fail(403, "This login has no access yet.");
   return p;
 }
 

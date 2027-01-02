@@ -27,10 +27,10 @@ export function PageShell({ title, sub, action, children, wide }: { title: strin
 
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: "primary" | "plain" | "danger" | "quiet"; busy?: boolean; small?: boolean };
 export const btnClass = (kind: BtnProps["kind"] = "plain", small = false) =>
-  cx("inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-colors disabled:opacity-50",
+  cx("inline-flex items-center justify-center gap-2 rounded font-medium whitespace-nowrap transition-colors disabled:opacity-50",
     small ? "min-h-9 px-3 text-sm" : "min-h-11 px-4",
-    kind === "primary" && "bg-ink text-on-ink hover:opacity-85",
-    kind === "plain" && "border border-line bg-card hover:bg-sunk",
+    kind === "primary" && "bg-accent font-semibold text-on-accent hover:brightness-110",
+    kind === "plain" && "border border-edge bg-card hover:bg-sunk",
     kind === "danger" && "bg-crit-bg text-crit hover:opacity-85",
     kind === "quiet" && "text-muted hover:bg-sunk hover:text-ink");
 export function Button({ kind, busy, small, className, children, disabled, type = "button", ...rest }: BtnProps) {
@@ -48,7 +48,7 @@ export function ActionButton({ action, done, ...rest }: Omit<BtnProps, "onClick"
 }
 
 export const Card = ({ className, children, title, action }: { className?: string; children: React.ReactNode; title?: string; action?: React.ReactNode }) => (
-  <section className={cx("min-w-0 rounded-xl border border-line bg-card p-4 sm:p-5", className)}>
+  <section className={cx("bracket min-w-0 rounded-sm border border-line bg-card p-4 sm:p-5", className)}>
     {title && <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl">{title}</h2>{action}</div>}
     {children}
   </section>
@@ -76,30 +76,30 @@ const toneClass = { critical: "bg-crit-bg text-crit", warning: "bg-warn-bg text-
 const toneIcon = { critical: OctagonAlert, warning: TriangleAlert, ok: CircleCheck, unknown: CircleDashed };
 export function Badge({ tone = "unknown", children, icon = true }: { tone?: Level; children: React.ReactNode; icon?: boolean }) {
   const Icon = toneIcon[tone];
-  return <span className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-sm font-medium whitespace-nowrap", toneClass[tone])}>{icon && <Icon size={14} />}{children}</span>;
+  return <span className={cx("inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-sm font-medium whitespace-nowrap", toneClass[tone])}>{icon && <Icon size={14} />}{children}</span>;
 }
 export function Banner({ tone, children, action }: { tone: Level; children: React.ReactNode; action?: React.ReactNode }) {
   const Icon = toneIcon[tone];
-  return <div role={tone === "critical" ? "alert" : "status"} className={cx("flex flex-wrap items-center gap-3 rounded-xl px-4 py-3", toneClass[tone])}><Icon size={20} className="shrink-0" /><div className="min-w-0 flex-1 basis-52">{children}</div>{action}</div>;
+  return <div role={tone === "critical" ? "alert" : "status"} className={cx("flex flex-wrap items-center gap-3 rounded-sm px-4 py-3", toneClass[tone])}><Icon size={20} className="shrink-0" /><div className="min-w-0 flex-1 basis-52">{children}</div>{action}</div>;
 }
 
 /** Commercial vehicles in India carry black-on-yellow plates. */
 export const Plate = ({ children, big }: { children: string; big?: boolean }) => (
-  <span className={cx("inline-block rounded border-2 border-[#17191c] bg-[#f7c62f] font-display font-bold tracking-wide whitespace-nowrap text-[#17191c] dark:border-[#f7c62f]", big ? "px-3 py-1 text-3xl" : "px-1.5 text-base leading-snug")}>{children}</span>
+  <span className={cx("inline-block rounded-sm border border-[#f7c62f] bg-[#f7c62f] font-mono font-semibold whitespace-nowrap text-[#090a0c]", big ? "px-2.5 py-1 text-xl sm:text-2xl" : "px-1.5 text-sm leading-relaxed")}>{children}</span>
 );
 
 export function Progress({ value, max, label }: { value: number; max: number; label: string }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (
-    <div role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} className="h-3.5 overflow-hidden rounded-full bg-line">
-      <div className="h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${pct}%` }} />
+    <div role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} className="h-2.5 overflow-hidden rounded-xs bg-line">
+      <div className="h-full bg-accent transition-[width] duration-700" style={{ width: `${pct}%` }} />
     </div>
   );
 }
 export const Stat = ({ label, value, note }: { label: string; value: React.ReactNode; note?: React.ReactNode }) => (
-  <div className="min-w-0 rounded-lg bg-sunk px-3.5 py-3">
+  <div className="min-w-0 rounded-sm bg-sunk px-3.5 py-3">
     <dt className="text-sm text-muted">{label}</dt>
-    <dd className="font-display text-2xl font-semibold tabular-nums">{value}</dd>
+    <dd className="font-mono text-xl font-semibold tracking-tight tabular-nums">{value}</dd>
     {note && <dd className="text-sm text-muted">{note}</dd>}
   </div>
 );
@@ -112,7 +112,7 @@ export function Modal({ title, open, onClose, children }: { title: string; open:
   }, [open]);
   if (!open) return null;
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={title} className="m-auto max-h-[92dvh] w-[min(38rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl bg-card p-0 text-ink">
+    <dialog ref={ref} onClose={onClose} aria-label={title} className="m-auto max-h-[92dvh] w-[min(38rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-sm border border-line bg-card p-0 text-ink">
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-card px-5 py-3">
         <h2 className="text-xl">{title}</h2>
         <button type="button" onClick={() => ref.current?.close()} aria-label="Close" className="grid size-11 place-items-center rounded-lg hover:bg-sunk"><X size={20} /></button>
@@ -127,7 +127,7 @@ export function Form({ onSubmit, submit, children }: { onSubmit: (f: FormData) =
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
-    <form className="grid gap-4 sm:grid-cols-2" onSubmit={async (e) => {
+    <form className="grid gap-x-4 gap-y-5 sm:grid-cols-2" onSubmit={async (e) => {
       e.preventDefault();
       const data = new FormData(e.currentTarget);
       setBusy(true); setError("");
@@ -135,7 +135,7 @@ export function Form({ onSubmit, submit, children }: { onSubmit: (f: FormData) =
     }}>
       {children}
       {error && <p role="alert" className="rounded-lg bg-crit-bg px-3 py-2 text-sm text-crit sm:col-span-2">{error}</p>}
-      <Button type="submit" kind="primary" busy={busy} className="sm:col-span-2">{busy ? "Saving…" : submit}</Button>
+      <div className="form-submit sm:col-span-2"><Button type="submit" kind="primary" busy={busy} className="w-full">{busy ? "Saving…" : submit}</Button></div>
     </form>
   );
 }
@@ -157,10 +157,10 @@ export function Confirm({ title, body, label, onConfirm, onClose }: { title: str
   );
 }
 
-export const Empty = ({ children }: { children: React.ReactNode }) => <p className="rounded-xl border border-dashed border-line px-4 py-10 text-center text-muted">{children}</p>;
+export const Empty = ({ children }: { children: React.ReactNode }) => <p className="rounded-sm border border-dashed border-line px-4 py-10 text-center text-muted">{children}</p>;
 /** Loading / failed placeholder for useData. */
 export function Waiting({ error, retry }: { error?: string; retry: () => void }) {
-  if (!error) return <div role="status" aria-label="Loading" className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="h-24 animate-pulse rounded-xl bg-line/60" />)}</div>;
+  if (!error) return <div role="status" aria-label="Loading" className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="h-24 animate-pulse rounded-sm bg-line/60" />)}</div>;
   return <Banner tone="critical" action={<Button small onClick={retry}>Try again</Button>}>Couldn&apos;t load this. {error}</Banner>;
 }
 export const Table = ({ head, children }: { head: string[]; children: React.ReactNode }) => (

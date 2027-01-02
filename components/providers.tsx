@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useState, useSyncExternalStore 
 import { CircleCheck, TriangleAlert, X } from "lucide-react";
 import type { Profile } from "@/lib/types";
 
-// ---- settings kept in this browser (demo mode, theme)
+// ---- demo mode, kept in this browser
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => {
   listeners.add(fn);
@@ -15,15 +15,6 @@ const changed = () => listeners.forEach((l) => l());
 export function useDemoMode(): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(subscribe, () => localStorage.getItem("lunar-demo") === "1", () => false);
   return [on, (v) => { localStorage.setItem("lunar-demo", v ? "1" : "0"); changed(); }];
-}
-export function useTheme(): ["light" | "dark", () => void] {
-  const theme = useSyncExternalStore(subscribe, () => (document.documentElement.dataset.theme === "dark" ? "dark" as const : "light" as const), () => "light" as const);
-  return [theme, () => {
-    const next = theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem("lunar-theme", next);
-    changed();
-  }];
 }
 
 // ---- signed-in profile
@@ -54,7 +45,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       {children}
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
         {toasts.map((t) => (
-          <div key={t.id} className="pointer-events-auto flex max-w-md items-start gap-2.5 rounded-lg bg-ink px-4 py-3 text-sm text-on-ink shadow-lg">
+          <div key={t.id} className="pointer-events-auto flex max-w-md items-start gap-2.5 rounded border border-edge bg-sunk px-4 py-3 text-sm shadow-lg">
             {t.tone === "ok" ? <CircleCheck size={18} className="mt-px shrink-0" /> : <TriangleAlert size={18} className="mt-px shrink-0 text-accent" />}
             <span>{t.text}</span>
             <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="-mr-1 shrink-0 p-0.5"><X size={16} /></button>

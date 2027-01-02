@@ -32,15 +32,35 @@ Open the address in the laptop's browser first. If you see the picture there, th
 Start the ERP, then:
 
 ```bash
-python anpr_server.py --source http://192.168.1.20:8080/video
+python anpr_server.py --site "Site A" --camera "GATE-A" --source "http://192.168.1.20:8080/video"
 ```
+
+`--site` is the site's name or code in the ERP. `--camera` is the Camera ID saved on that site (Edit site, Gate camera). If the two don't belong together the ERP refuses the truck instead of booking it to the wrong site.
+
+### Several sites at once
+
+Run one copy per site, each in its own terminal:
+
+```bash
+python anpr_server.py --site "Site A" --camera "GATE-A" --source "http://192.168.1.20:8080/video"
+```
+
+```bash
+python anpr_server.py --site "Site B" --camera "GATE-B" --source "http://192.168.1.21:8080/video"
+```
+
+```bash
+python anpr_server.py --site "Site C" --camera "GATE-C" --source "rtsp://user:password@192.168.1.64:554/stream1"
+```
+
+RTSP addresses from CCTV cameras work here, but not in a browser. A site must be Active to receive trucks.
 
 The API key is read from `ANPR_WEBHOOK_SECRET` in the ERP's `.env.local`. On another computer, pass `--api-key` and `--erp-url`.
 
 If you started the ERP with `npm run dev:phone`, use https:
 
 ```bash
-python anpr_server.py --source http://192.168.1.20:8080/video --erp-url https://localhost:3000 --insecure
+python anpr_server.py --site "Site A" --camera "GATE-A" --source "http://192.168.1.20:8080/video" --erp-url https://localhost:3000 --insecure
 ```
 
 Test without a camera or the ERP:
@@ -53,7 +73,8 @@ python anpr_server.py --image truck.jpg --dry-run
 
 | Option | Default | Use |
 | --- | --- | --- |
-| `--camera-id` | `GATE-A` | Decides the site. Demo data has `GATE-A` (Site A) and `GATE-B` (Site B). New sites get `<site code>-GATE`, shown in the site's gate panel. |
+| `--site` | none | Site name or code, such as `"Site A"`. |
+| `--camera` | `GATE-A` if no site is given | Camera ID saved on the site. Without `--site`, it decides the site. New sites get `<site code>-GATE`. |
 | `--material` | vehicle default | `"Plaster Sand"`, `"Crush Sand"` or `"Metal 60mm"` |
 | `--cooldown` | `60` | Seconds to ignore a repeat plate. The ERP applies its own 60 seconds as well. |
 | `--confirm` | `2` | Matching reads in a row before sending |

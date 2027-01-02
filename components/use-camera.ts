@@ -1,7 +1,10 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** Opens a camera and attaches it to a <video>. Remembers which camera was used last. */
+export type CameraSource = "cctv" | "phone" | "laptop";
+export const onPhone = () => typeof navigator !== "undefined" && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)));
+
+/** Opens a camera on this device and attaches it to a <video>. Never opens one by itself: call start() from a tap. */
 export function useCamera() {
   const video = useRef<HTMLVideoElement>(null);
   const [element, setElement] = useState<HTMLVideoElement | null>(null);
@@ -11,17 +14,13 @@ export function useCamera() {
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
   const [error, setError] = useState("");
 
-  const start = useCallback(async (deviceId?: string) => {
+  const start = useCallback(async (source: CameraSource, deviceId?: string) => {
     setError("");
     if (!navigator.mediaDevices) { setError("The camera needs https, or localhost on this computer. Start the ERP with npm run dev:phone and open its https address."); return; }
-    const id = deviceId ?? localStorage.getItem("lunar-camera") ?? "";
     const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const facing = { facingMode: { ideal: source === "phone" ? "environment" : "user" } };
     try {
-      let s: MediaStream;
-      try { s = await navigator.mediaDevices.getUserMedia({ video: { ...size, ...(id ? { deviceId: { exact: id } } : { facingMode: { ideal: "environment" } }) } }); }
-      catch (e) { if (!id || (e as Error).name === "NotAllowedError") throw e; s = await navigator.mediaDevices.getUserMedia({ video: size }); } // the remembered camera was unplugged
-      const used = s.getVideoTracks()[0]?.getSettings().deviceId;
-      if (used) localStorage.setItem("lunar-camera", used);
+      const s = await navigator.mediaDevices.getUserMedia({ video: { ...size, ...(deviceId ? { deviceId: { exact: deviceId } } : facing) } });
       s.getVideoTracks()[0]?.addEventListener("ended", () => { setStream(null); setError("The camera was disconnected. Start it again."); });
       setStream(s);
       setCameras((await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && d.deviceId));

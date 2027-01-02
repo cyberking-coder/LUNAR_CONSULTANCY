@@ -9,14 +9,34 @@ const month = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, month: "long", ye
 
 export const n1 = (v: number) => num.format(v);
 export const inr = (v: number) => `₹${money.format(v)}`;
-/** Built-in PDF fonts have no rupee sign. */
-export const inrPdf = (v: number) => `Rs. ${money2.format(v)}`;
+/** 125000 -> "1,25,000.00" */
+export const amount2 = (v: number) => money2.format(v);
+/** Two decimals at most: 2.5, 3, 2.75 */
+export const qty = (v: number) => String(Math.round(Number(v) * 100) / 100);
+/** yyyy-mm-dd -> dd/mm/yyyy */
+export const dmy = (v: string) => v.slice(0, 10).split("-").reverse().join("/");
+export const todayIst = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+
+const ONES = "ZERO ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE THIRTEEN FOURTEEN FIFTEEN SIXTEEN SEVENTEEN EIGHTEEN NINETEEN".split(" ");
+const TENS = "- - TWENTY THIRTY FORTY FIFTY SIXTY SEVENTY EIGHTY NINETY".split(" ");
+function words(v: number): string {
+  if (v < 20) return ONES[v];
+  if (v < 100) return TENS[Math.floor(v / 10)] + (v % 10 ? ` ${ONES[v % 10]}` : "");
+  for (const [size, name] of [[10_000_000, "CRORE"], [100_000, "LAKH"], [1000, "THOUSAND"], [100, "HUNDRED"]] as const)
+    if (v >= size) return `${words(Math.floor(v / size))} ${name}${v % size ? ` ${words(v % size)}` : ""}`;
+  return "";
+}
+/** 125000.5 -> "RUPEES ONE LAKH TWENTY FIVE THOUSAND AND FIFTY PAISE ONLY." */
+export function amountInWords(v: number): string {
+  const paise = Math.round(v * 100);
+  return `RUPEES ${words(Math.floor(paise / 100))}${paise % 100 ? ` AND ${words(paise % 100)} PAISE` : ""} ONLY.`;
+}
 export const fmtDate = (v: string | number) => date.format(new Date(v));
 export const fmtDateTime = (v: string | number) => dateTime.format(new Date(v));
 export const fmtTime = (v: string | number) => time.format(new Date(v));
 /** "2026-12" -> "December 2026" */
 export const fmtMonth = (ym: string) => month.format(new Date(`${ym}-15T00:00:00Z`));
-export const thisMonth = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date()).slice(0, 7);
+export const thisMonth = () => todayIst().slice(0, 7);
 
 export function duration(sec: number): string {
   const s = Math.max(0, Math.floor(sec));

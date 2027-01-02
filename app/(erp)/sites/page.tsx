@@ -30,7 +30,7 @@ export default function SitesPage() {
             const pit = m3ToBrass(pitVolumeM3(s));
             return (
               <li key={s.id}>
-                <Link href={`/sites/${s.id}`} className="block rounded-xl border border-line bg-card p-4 transition-colors hover:border-ink sm:p-5">
+                <Link href={`/sites/${s.id}`} className="bracket block rounded-sm border border-line bg-card p-4 sm:p-5">
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-display text-2xl font-semibold">{s.name}</span>
                     <Badge tone={s.status === "Active" ? "ok" : s.status === "On Hold" ? "warning" : "unknown"}>{s.status}</Badge>

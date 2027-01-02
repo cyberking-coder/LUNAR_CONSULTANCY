@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { fail, isUuid, requireRole } from "@/lib/auth";
+import { fail, isUuid, requireUser } from "@/lib/auth";
 import { reportPdf } from "@/lib/pdf";
-import { saveFile } from "@/lib/storage";
+import { getIssuer, saveFile } from "@/lib/storage";
 import { fmtMonth } from "@/lib/format";
 import { adminDb } from "@/lib/supabase/server";
 
 /** Body: { month: "2026-12", siteId? } */
 export async function POST(request: Request) {
-  const p = await requireRole("Admin", "Site Manager");
+  const p = await requireUser();
   if (p instanceof NextResponse) return p;
   const b = await request.json().catch(() => ({}));
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.month ?? "")) return fail(400, "Choose a month.");
@@ -24,8 +24,8 @@ export async function POST(request: Request) {
     const mats = await db.from("material_rates").select("material, color");
     const colors = Object.fromEntries((mats.data ?? []).map((m) => [m.material, m.color]));
     const slug = site ? `-${site.code.replace(/[^\w-]/g, "_")}` : "";
-    const path = `monthly-reports/LUNAR-Report-${b.month}${slug}.pdf`;
-    await saveFile(db, "monthly-report", path, `${fmtMonth(b.month)} · ${site?.name ?? "All sites"}`, reportPdf(b.month, site?.name ?? "All sites", data, colors));
+    const path = `monthly-reports/Monthly-Report-${b.month}${slug}.pdf`;
+    await saveFile(db, "monthly-report", path, `${fmtMonth(b.month)} · ${site?.name ?? "All sites"}`, reportPdf(await getIssuer(db), b.month, site?.name ?? "All sites", data, colors));
     return NextResponse.json({ ok: true, path }, { status: 201 });
   } catch (e) {
     return fail(500, (e as Error).message);

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronRight, FileText, HardHat, Truck, Users, type LucideIcon } from "lucide-react";
 import { AccountMenu } from "@/components/account-menu";
 import { q, useData } from "@/components/hooks";
+import { OperationsHero } from "@/components/operations-hero";
 import { useDemoMode } from "@/components/providers";
 import { Badge, Button } from "@/components/ui";
 import { vehicleAlerts, type Level } from "@/lib/domain";
@@ -52,22 +53,23 @@ export default function Home() {
       <header className="flex items-center gap-3 py-5">
         <h1 className="text-2xl font-bold sm:text-3xl">LUNAR ERP</h1>
         <button role="switch" aria-checked={demo} onClick={() => setDemo(!demo)} title="Shortens the halt alert to 10 seconds and the idle alert to 15 seconds, and shows one-click demo buttons"
-          className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-sm font-medium ${demo ? "border-accent bg-accent text-[#17191c]" : "border-line text-muted hover:text-ink"}`}>
-          <span className={`size-2 rounded-full ${demo ? "bg-[#17191c]" : "bg-line"}`} /> Demo Mode
+          className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-sm font-medium ${demo ? "border-accent text-ink" : "border-edge text-muted hover:text-ink"}`}>
+          <span className={`size-2 rounded-full ${demo ? "bg-accent" : "bg-edge"}`} /> Demo Mode
         </button>
         <span className="flex-1" />
         <AccountMenu />
       </header>
-      {error && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-crit-bg px-4 py-3 text-crit"><span>Couldn&apos;t load live figures. {error}</span><Button small onClick={reload}>Try again</Button></div>}
+      {error && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-sm bg-crit-bg px-4 py-3 text-crit"><span>Couldn&apos;t load live figures. {error}</span><Button small onClick={reload}>Try again</Button></div>}
+      <OperationsHero />
       <main className="flex flex-col gap-3 sm:gap-4">
         {cards.map(({ href, icon: Icon, title, sub, badge, tone }) => (
-          <Link key={href} href={href} className="group flex min-h-32 items-center gap-4 rounded-2xl border border-line bg-card px-4 py-5 transition-colors hover:border-ink sm:min-h-36 sm:gap-6 sm:px-7">
-            <span className="grid size-13 shrink-0 place-items-center rounded-xl bg-accent text-[#17191c] sm:size-16"><Icon size={28} strokeWidth={1.8} /></span>
+          <Link key={href} href={href} className="bracket group flex min-h-28 items-center gap-4 rounded-sm border border-line bg-card px-4 py-4 sm:min-h-30 sm:gap-6 sm:px-6">
+            <span className="grid size-12 shrink-0 place-items-center rounded-sm border border-line bg-sunk text-accent sm:size-14"><Icon size={28} strokeWidth={1.8} /></span>
             <span className="min-w-0 flex-1">
               <span className="block font-display text-2xl leading-tight font-semibold sm:text-3xl">{title}</span>
               {sub ? <span className="mt-1 block text-[0.95rem] text-muted">{sub}</span> : <span className="mt-2 block h-4 w-44 max-w-full animate-pulse rounded bg-line" />}
             </span>
-            {badge !== undefined && <span className="shrink-0"><Badge tone={tone} icon={false}>{badge}</Badge></span>}
+            {badge !== undefined && <span className="shrink-0 font-mono"><Badge tone={tone} icon={false}>{badge}</Badge></span>}
             <ChevronRight size={20} className="hidden shrink-0 text-muted group-hover:text-ink sm:block" />
           </Link>
         ))}

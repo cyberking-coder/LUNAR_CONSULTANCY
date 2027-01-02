@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { fail, isUuid, requireRole } from "@/lib/auth";
-import { normalizePlate } from "@/lib/domain";
+import { fail, isUuid, requireUser } from "@/lib/auth";
+import { findSite, normalizePlate } from "@/lib/domain";
 import { missingEnv } from "@/lib/env";
 import { BUCKET, generateChallan, imageType } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
@@ -12,7 +12,8 @@ const sha = (s: string) => createHash("sha256").update(s).digest();
 
 /**
  * Gate scan. Called by the phone-camera bridge (x-api-key) or by a signed-in user.
- * Body: { plateNumber, materialType?, cameraId?, confidence?, snapshotBase64? }
+ * Body: { plateNumber, materialType?, site?, cameraId?, confidence?, snapshotBase64? }
+ * `site` is a name or code ("Site A"); without it the camera ID decides the site.
  * Signed-in users may also send { siteId, brass, demoMode, source }.
  */
 export async function POST(request: Request) {
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
     if (missing.length) return fail(503, `The server is missing settings: ${missing.join(", ")}`);
     if (!timingSafeEqual(sha(key), sha(process.env.ANPR_WEBHOOK_SECRET!))) return fail(401, "Wrong x-api-key.");
   } else {
-    const p = await requireRole("Admin", "Site Manager", "Operator");
+    const p = await requireUser();
     if (p instanceof NextResponse) return p;
     userId = p.id;
   }
@@ -54,9 +55,16 @@ export async function POST(request: Request) {
     const names = list.data.map((m) => m.material as string);
     if (!names.includes(material)) return fail(400, `materialType must be one of: ${names.join(", ")}`);
   }
+  let siteId: string | null = body.siteId || null;
+  if (!siteId && typeof body.site === "string" && body.site.trim()) {
+    const { data: sites, error } = await db.from("sites").select("id, name, code");
+    if (error) return fail(500, error.message);
+    siteId = findSite(sites, body.site)?.id ?? null;
+    if (!siteId) return fail(422, `No single site matches "${body.site}". Sites: ${sites.map((s) => s.name).join(", ")}`, { code: "UNKNOWN_SITE" });
+  }
   const auto = !!userId && body.source === "auto-camera";
   const { data: result, error } = await db.rpc("record_gate_scan", {
-    p_plate: plate, p_material: material, p_site: body.siteId || null,
+    p_plate: plate, p_material: material, p_site: siteId,
     p_camera: typeof body.cameraId === "string" && body.cameraId ? body.cameraId.slice(0, 60) : null,
     p_confidence: confidence, p_brass: brass, p_user: userId,
     p_source: !userId ? "anpr" : auto ? "auto-camera" : body.source === "gate-camera" ? "gate-camera" : "simulator",
@@ -72,8 +80,10 @@ export async function POST(request: Request) {
       return fail(422, `${plate} is not in Vehicle Master, so its capacity is unknown.`, { code: "UNKNOWN_VEHICLE", plateNumber: plate });
     case "unknown_camera":
       return fail(422, `Camera "${body.cameraId}" is not linked to any site.`, { code: "UNKNOWN_CAMERA" });
+    case "camera_mismatch":
+      return fail(422, `Camera "${body.cameraId}" belongs to a different site. Check the camera ID in that site's settings.`, { code: "CAMERA_MISMATCH" });
     case "no_active_site":
-      return fail(422, "There is no active site for this scan.", { code: "NO_ACTIVE_SITE" });
+      return fail(422, "This site is not Active, so its gate is closed. Change its status under Ongoing Sites.", { code: "NO_ACTIVE_SITE" });
   }
 
   // The load is saved. A file problem from here on is a warning, not a failed scan.

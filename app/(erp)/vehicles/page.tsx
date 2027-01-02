@@ -3,7 +3,6 @@ import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { q, qWrite, useData } from "@/components/hooks";
 import { MaterialTag, useMaterials } from "@/components/materials";
-import { useProfile } from "@/components/providers";
 import { TrackingTab } from "@/components/tracking-tab";
 import { Badge, Banner, Button, Confirm, Empty, Field, Form, Input, Modal, NumberInput, PageShell, Plate, Select, Tabs, Waiting } from "@/components/ui";
 import { normalizePlate, vehicleAlerts, vehicleLevel } from "@/lib/domain";
@@ -15,7 +14,6 @@ const inDays = (d: number) => (d < 0 ? `expired ${-d} ${d === -1 ? "day" : "days
 const RANK = { critical: 0, warning: 1, unknown: 2, ok: 3 };
 
 export default function VehiclesPage() {
-  const admin = useProfile().role === "Admin";
   const { supply } = useMaterials();
   const [tab, setTab] = useState<"master" | "live">("master");
   const [editing, setEditing] = useState<Vehicle | "new" | null>(null);
@@ -26,7 +24,7 @@ export default function VehiclesPage() {
   const v = editing === "new" ? undefined : editing ?? undefined;
 
   return (
-    <PageShell title="Vehicle Details" wide action={admin && tab === "master" && <Button kind="primary" onClick={() => setEditing("new")}><Plus size={18} /> Add vehicle</Button>}>
+    <PageShell title="Vehicle Details" wide action={tab === "master" && <Button kind="primary" onClick={() => setEditing("new")}><Plus size={18} /> Add vehicle</Button>}>
       <Tabs label="Vehicle sections" value={tab} onChange={setTab} tabs={[{ id: "master", label: "Vehicle Master & Compliance Alerts" }, { id: "live", label: "Live Fleet Tracking" }]} />
       {!data || !sorted ? <Waiting error={error} retry={reload} /> : tab === "live" ? <TrackingTab vehicles={data} /> : (
         <div className="space-y-4">
@@ -34,10 +32,10 @@ export default function VehiclesPage() {
           {!sorted.length && <Empty>No vehicles yet. Add your first truck so its plate is recognised at the gate.</Empty>}
           <ul className="grid gap-3 lg:grid-cols-2">
             {sorted.map((x) => (
-              <li key={x.id} className="rounded-xl border border-line bg-card p-4 sm:p-5">
-                <div className="flex flex-wrap items-center gap-3"><Plate big>{x.plate}</Plate>
-                  {admin && <span className="ml-auto flex"><Button small kind="quiet" onClick={() => setEditing(x)} aria-label={`Edit ${x.plate}`}><Pencil size={17} /></Button><Button small kind="quiet" onClick={() => setDeleting(x)} aria-label={`Delete ${x.plate}`}><Trash2 size={17} /></Button></span>}</div>
-                <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1"><b>{n1(x.capacity_brass)} brass</b><MaterialTag>{x.default_material}</MaterialTag><span className="text-muted">{x.type}</span></p>
+              <li key={x.id} className="bracket rounded-sm border border-line bg-card p-4 sm:p-5">
+                <div className="flex flex-wrap items-center gap-3"><Plate big>{x.plate}</Plate><b className="font-mono text-xl">{n1(x.capacity_brass)} brass</b>
+                  <span className="ml-auto flex"><Button small kind="quiet" onClick={() => setEditing(x)} aria-label={`Edit ${x.plate}`}><Pencil size={17} /></Button><Button small kind="quiet" onClick={() => setDeleting(x)} aria-label={`Delete ${x.plate}`}><Trash2 size={17} /></Button></span></div>
+                <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1"><MaterialTag>{x.default_material}</MaterialTag></p>
                 <p className="mt-1 text-sm text-muted">{n1(x.mileage_kmpl)} km/L · {n1(x.tank_litres)} L tank · {n1(x.fuel_level_pct)}% fuel</p>
                 <dl className="mt-4 space-y-2 border-t border-line pt-3">
                   {vehicleAlerts(x).map((a) => (
@@ -56,15 +54,14 @@ export default function VehiclesPage() {
           const plate = normalizePlate(String(f.get("plate")));
           if (!plate) throw new Error("Enter a valid plate, for example MH 12 CT 0705.");
           const num = (k: string) => Number(f.get(k));
-          const row = { plate, type: f.get("type"), default_material: f.get("default_material"), capacity_brass: num("capacity_brass"), mileage_kmpl: num("mileage_kmpl"), tank_litres: num("tank_litres"), fuel_level_pct: num("fuel_level_pct"),
+          const row = { plate, default_material: f.get("default_material"), capacity_brass: num("capacity_brass"), mileage_kmpl: num("mileage_kmpl"), tank_litres: num("tank_litres"), fuel_level_pct: num("fuel_level_pct"),
             puc_expiry: f.get("puc_expiry") || null, insurance_expiry: f.get("insurance_expiry") || null, passing_expiry: f.get("passing_expiry") || null };
           if (v) await qWrite(db().from("vehicles").update(row).eq("id", v.id).select("id")); else await q(db().from("vehicles").insert(row));
           setEditing(null); reload();
         }}>
           <Field label="Number plate"><Input name="plate" required defaultValue={v?.plate} placeholder="MH 12 CT 0705" autoCapitalize="characters" /></Field>
-          <Field label="Type"><Input name="type" required defaultValue={v?.type ?? "Tipper (6 wheel)"} /></Field>
           <Field label="Default material"><Select name="default_material" defaultValue={v?.default_material} options={[...new Set([...supply, ...(v ? [v.default_material] : [])])]} /></Field>
-          <Field label="Carrying capacity (brass)"><NumberInput name="capacity_brass" required min={0.1} max={50} defaultValue={v?.capacity_brass ?? 3} /></Field>
+          <Field label="Capacity (brass)"><NumberInput name="capacity_brass" required min={0.1} max={50} defaultValue={v?.capacity_brass ?? 3} /></Field>
           <Field label="Mileage (km/L)"><NumberInput name="mileage_kmpl" required min={0.1} defaultValue={v?.mileage_kmpl ?? 4} /></Field>
           <Field label="Tank capacity (L)"><NumberInput name="tank_litres" required min={1} defaultValue={v?.tank_litres ?? 160} /></Field>
           <Field label="Fuel level now (%)"><NumberInput name="fuel_level_pct" required max={100} defaultValue={v?.fuel_level_pct ?? 70} /></Field>

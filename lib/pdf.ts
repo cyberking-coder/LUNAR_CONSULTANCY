@@ -1,33 +1,68 @@
 import "server-only";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { COMPANY } from "@/lib/company";
-import { fmtDate, fmtDateTime, fmtMonth, fmtTime, inrPdf, n1, shortDuration } from "@/lib/format";
-import type { Bill, Client, Load, MonthlyReport, Site } from "@/lib/types";
+import { amount2, amountInWords, dmy, fmtDate, fmtDateTime, fmtMonth, fmtTime, n1, qty, shortDuration } from "@/lib/format";
+import { groupItems } from "@/lib/invoice";
+import type { Bill, Client, Company, Load, MonthlyReport, Site } from "@/lib/types";
 
 type RGB = [number, number, number];
 const INK: RGB = [23, 25, 28];
 const GREY: RGB = [98, 103, 109];
 const LINE: RGB = [214, 217, 212];
-const AMBER: RGB = [242, 178, 0];
+const BLACK: RGB = [0, 0, 0];
 const M = 15; // page margin, mm
+const POWERED = "Powered by LUNAR ERP";
 
-// Helvetica covers Latin-1 only; anything else would print as garbage.
-const safe = (s: string) => s.replace(/[–—]/g, "-").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/₹/g, "Rs.").replace(/[^\x20-\x7E\xA0-\xFF\n]/g, "?");
+export type Picture = { data: Buffer; type: "JPEG" | "PNG" };
+/** The business that issues the document. */
+export type Issuer = Company & { logo: Picture | null };
+const issuerName = (c: Issuer) => c.company_name || "YOUR COMPANY NAME";
+
+// Helvetica covers Latin-1 and the long dash; anything else would print as garbage.
+const safe = (s: string) => s.replace(/–/g, "-").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/₹/g, "Rs.").replace(/[^\x20-\x7E\xA0-\xFF\n—]/g, "?");
 const out = (doc: jsPDF) => Buffer.from(doc.output("arraybuffer"));
 const endY = (doc: jsPDF) => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
 
-function header(doc: jsPDF, title: string, right: string[]) {
+/** Sets a bold heading in the largest size that fits on one line; below `min` it wraps instead. */
+function heading(doc: jsPDF, t: string, width: number, max: number, min: number): string[] {
+  doc.setFont("helvetica", "bold");
+  let size = max;
+  while (size > min && doc.setFontSize(size).getTextWidth(t) > width) size -= 0.5;
+  return doc.setFontSize(size).splitTextToSize(t, width) as string[];
+}
+
+/** Draws a picture inside a box, keeping its shape. Returns the width used (0 if it can't be read). */
+function picture(doc: jsPDF, p: Picture | null | undefined, x: number, y: number, maxW: number, maxH: number, right = false): number {
+  if (!p) return 0;
+  try {
+    const d = doc.getImageProperties(p.data), s = Math.min(maxW / d.width, maxH / d.height);
+    doc.addImage(p.data, p.type, right ? x - d.width * s : x, y, d.width * s, d.height * s);
+    return d.width * s;
+  } catch {
+    return 0; // an unreadable picture must not block the document
+  }
+}
+
+/** Issuer on the left, document title on the right. Returns the y below it. */
+function header(doc: jsPDF, c: Issuer, title: string, right: string[]): number {
   const w = doc.internal.pageSize.getWidth();
-  doc.setFillColor(...AMBER).rect(0, 0, w, 3, "F");
-  doc.setFont("helvetica", "bold").setFontSize(15).setTextColor(...INK).text(safe(COMPANY.name), M, 15);
+  const logo = picture(doc, c.logo, M, 10, 34, 20), x = M + (logo ? logo + 4 : 0);
+  const textW = w - M - 52 - x;
+  const name = heading(doc.setTextColor(...INK), safe(issuerName(c)), textW, 15, 11);
+  doc.text(name, x, 15);
+  let y = 15 + (name.length - 1) * 6 + 5;
   doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY);
-  [COMPANY.tagline, COMPANY.address, [COMPANY.phone, COMPANY.gstin && `GSTIN ${COMPANY.gstin}`].filter(Boolean).join("  |  ")]
-    .filter(Boolean).forEach((t, i) => doc.text(safe(t), M, 20 + i * 4));
+  for (const t of [c.tagline, c.address, [c.phone && `Phone: ${c.phone}`, c.email].filter(Boolean).join("  |  "), c.gstin && `GSTIN: ${c.gstin}`].filter(Boolean)) {
+    const lines = doc.splitTextToSize(safe(t), textW) as string[];
+    doc.text(lines, x, y);
+    y += lines.length * 3.9;
+  }
   doc.setFont("helvetica", "bold").setFontSize(13).setTextColor(...INK).text(safe(title), w - M, 15, { align: "right" });
   doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(...GREY);
   right.forEach((t, i) => doc.text(safe(t), w - M, 20 + i * 4.5, { align: "right" }));
-  doc.setDrawColor(...LINE).line(M, 34, w - M, 34);
+  y = Math.max(y, logo ? 32 : 0, 30);
+  doc.setDrawColor(...INK).setLineWidth(0.4).line(M, y, w - M, y).setLineWidth(0.2);
+  return y;
 }
 function footer(doc: jsPDF, text: string) {
   const w = doc.internal.pageSize.getWidth(), h = doc.internal.pageSize.getHeight();
@@ -37,92 +72,142 @@ function footer(doc: jsPDF, text: string) {
     doc.text(`Page ${p} of ${doc.getNumberOfPages()}`, w - M, h - 8, { align: "right" });
   }
 }
-const SOURCE: Record<string, string> = { anpr: "ANPR camera", "gate-camera": "Gate camera (mobile)", "auto-camera": "Automatic gate camera", simulator: "Entered in ERP", seed: "Demo data" };
-
-/** A5 landscape delivery challan. */
-export function challanPdf(load: Load, site: Site, client: Client | null, snapshot?: { data: Buffer; type: "JPEG" | "PNG" } | null): Buffer {
+/** A5 landscape delivery challan. Quantities only, never prices. */
+export function challanPdf(c: Issuer, load: Load, capacity: number, site: Site, client: Client | null, snapshot?: Picture | null): Buffer {
   const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "landscape" });
   const w = doc.internal.pageSize.getWidth();
-  header(doc, "DELIVERY CHALLAN", [load.challan_no, `${fmtDate(load.entry_at)}, ${fmtTime(load.entry_at)} IST`]);
-  const textW = snapshot ? w - 2 * M - 62 : w - 2 * M;
+  const top = header(doc, c, "DELIVERY CHALLAN", []);
+  const where = load.camera_id ?? site.camera_id ?? "GATE";
   autoTable(doc, {
-    startY: 38, margin: { left: M, right: M }, tableWidth: textW, theme: "plain",
-    styles: { font: "helvetica", fontSize: 10, cellPadding: 1.7, textColor: INK },
-    columnStyles: { 0: { cellWidth: 36, textColor: GREY } },
+    startY: top + 4, margin: { left: M, right: M }, tableWidth: snapshot ? w - 2 * M - 62 : w - 2 * M, theme: "plain",
+    styles: { font: "helvetica", fontSize: 10, cellPadding: 1.55, textColor: INK },
+    columnStyles: { 0: { cellWidth: 32, textColor: GREY } },
     body: [
-      ["Vehicle", load.plate], ["Material", load.material], ["Quantity", `${n1(load.brass)} brass (${n1(load.brass * 100)} cu ft)`],
-      ["Delivered to", site.name], ["Client", client?.name ?? "-"],
-      ["Recorded by", [SOURCE[load.source] ?? load.source, load.camera_id].filter(Boolean).join(", ")
-        + (load.confidence != null ? ` (${Math.round(load.confidence * 100)}% read confidence)` : "")],
-      ...(load.material_source === "camera" ? [["Material check", "Recognised from the camera picture"]] : load.source === "auto-camera" && load.material_source === "default" ? [["Material check", "Vehicle's usual material"]] : []),
-      ...(load.is_override ? [["Note", "Material or quantity set manually"]] : []),
+      ["Challan No.", load.challan_no], ["Date / Time", `${fmtDate(load.entry_at)}, ${fmtTime(load.entry_at)}`],
+      ["Vehicle", `${load.plate} · ${qty(capacity)} brass`], ["Material", load.material], ["Quantity", `${qty(load.brass)} brass`],
+      ["Delivered To", [site.name, site.location].filter(Boolean).join("\n")], ["Client", client?.name ?? "-"],
+      // Only a plate a camera really read is called a camera match.
+      ["Gate Scan", load.confidence != null ? `AI Gate Camera — ${where} (${Math.round(load.confidence * 100)}% match)` : `Manual entry — ${where}`],
     ].map((r) => r.map(safe)),
   });
-  if (snapshot) {
-    try {
-      const p = doc.getImageProperties(snapshot.data);
-      const s = Math.min(58 / p.width, 52 / p.height);
-      doc.addImage(snapshot.data, snapshot.type, w - M - p.width * s, 40, p.width * s, p.height * s);
-    } catch {
-      // An unreadable photo must not block the challan.
-    }
-  }
-  const y = 122;
+  picture(doc, snapshot, w - M, top + 6, 58, 50, true);
+  const y = 128;
   doc.setDrawColor(...GREY).line(M, y, M + 50, y).line(w - M - 50, y, w - M, y);
-  doc.setFontSize(8.5).setTextColor(...GREY).text("Driver's signature", M, y + 4.5).text("Site receiver's signature", w - M, y + 4.5, { align: "right" });
-  footer(doc, `Generated by ${COMPANY.product}. 1 brass = 100 cu ft.`);
+  doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY).text("Driver's Signature", M, y + 4.5).text("Site Receiver's Signature", w - M, y + 4.5, { align: "right" });
+  doc.setFontSize(6.5).text(POWERED, w / 2, 144, { align: "center" });
   return out(doc);
 }
 
-export function billPdf(bill: Bill, site: Site, client: Client, loads: Pick<Load, "challan_no" | "plate" | "material" | "brass" | "entry_at">[], excTrips: number): Buffer {
+/** A4 tax invoice: one bordered black-on-white grid. */
+export function billPdf(c: Issuer, bill: Bill, site: Site, client: Client, print = false): Buffer {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
-  const w = doc.internal.pageSize.getWidth();
-  header(doc, "INVOICE", [bill.bill_no, `Date: ${fmtDate(bill.bill_date)}`]);
-  doc.setFontSize(8.5).setTextColor(...GREY).text("Billed to", M, 42).text("Site", w / 2 + 5, 42);
-  doc.setFont("helvetica", "bold").setFontSize(10.5).setTextColor(...INK);
-  doc.text(doc.splitTextToSize(safe(client.name), 85), M, 47).text(doc.splitTextToSize(safe(site.name), 80), w / 2 + 5, 47);
-  doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(...GREY);
-  doc.text(doc.splitTextToSize(safe([client.address, client.phone].filter(Boolean).join("\n")), 85), M, 57);
-  doc.text(doc.splitTextToSize(safe(site.location), 80), w / 2 + 5, 57);
+  const X = 10, W = 190, TOP = 10, BOTTOM = 284;
+  const base = {
+    margin: { left: X, right: X, top: TOP, bottom: 297 - BOTTOM }, tableWidth: W, theme: "grid" as const,
+    styles: { font: "helvetica", fontSize: 9, cellPadding: 1.8, textColor: BLACK, lineColor: BLACK, lineWidth: 0.25, fillColor: false as const, valign: "top" as const },
+  };
+  const bold = { fontStyle: "bold" as const };
 
-  autoTable(doc, {
-    startY: 74, margin: { left: M, right: M, bottom: 18 }, theme: "striped",
-    headStyles: { fillColor: INK, textColor: 255 }, styles: { fontSize: 9.5, cellPadding: 2.4, textColor: INK },
-    columnStyles: { 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" } },
-    head: [["Material", "Trips", "Brass", "Rate / brass", "GST", "Amount"]],
-    body: bill.lines.map((l) => [l.material, l.trips, n1(l.brass), inrPdf(l.rate), `${l.gst_percent}%`, inrPdf(l.amount)]),
-    didParseCell: (d) => { if (d.section === "head" && d.column.index > 0) d.cell.styles.halign = "right"; },
-  });
-  autoTable(doc, {
-    startY: endY(doc) + 4, margin: { left: w - M - 85, right: M, bottom: 18 }, theme: "plain", styles: { fontSize: 10, cellPadding: 1.6, textColor: INK },
-    columnStyles: { 1: { halign: "right" } },
-    body: [
-      ["Subtotal", inrPdf(bill.subtotal)], ["GST", inrPdf(bill.gst)],
-      [{ content: "Total", styles: { fontStyle: "bold" } }, { content: inrPdf(bill.total), styles: { fontStyle: "bold" } }],
-      ["Received", inrPdf(bill.paid_amount)],
-      [{ content: "Balance due", styles: { fontStyle: "bold" } }, { content: inrPdf(bill.total - bill.paid_amount), styles: { fontStyle: "bold" } }],
-    ],
-  });
-  if (loads.length) {
-    autoTable(doc, {
-      startY: endY(doc) + 10, margin: { left: M, right: M, bottom: 18 }, theme: "grid",
-      headStyles: { fillColor: [238, 239, 236], textColor: INK }, styles: { fontSize: 8, cellPadding: 1.4, textColor: INK, lineColor: LINE },
-      head: [["Challan", "Date", "Vehicle", "Material", "Brass"]],
-      body: loads.map((l) => [l.challan_no, fmtDateTime(l.entry_at), l.plate, l.material, n1(l.brass)]),
-    });
+  // ---- title and issuer
+  autoTable(doc, { ...base, startY: TOP, body: [[{ content: "TAX INVOICE", styles: { ...bold, fontSize: 13, halign: "center" } }]] });
+  let y = endY(doc);
+  const logoW = c.logo ? 36 : 0, textW = W - 8 - logoW * 2; // text stays centred on the page
+  const name = heading(doc.setTextColor(...BLACK), safe(issuerName(c).toUpperCase()), textW, 17, 13);
+  const mid = X + W / 2;
+  let ty = y + 8;
+  doc.text(name, mid, ty, { align: "center" });
+  ty += (name.length - 1) * 6.9 + 5;
+  doc.setFont("helvetica", "normal").setFontSize(9);
+  for (const t of [c.tagline, c.address, [c.phone && `Phone: ${c.phone}`, c.email && `Email: ${c.email}`].filter(Boolean).join("   ")].filter(Boolean)) {
+    const lines = doc.splitTextToSize(safe(t), textW) as string[];
+    doc.text(lines, mid, ty, { align: "center" });
+    ty += lines.length * 4.1;
   }
-  if (excTrips) doc.setFontSize(8.5).setTextColor(...GREY).text(`Includes ${excTrips} outgoing murrum / mud trips.`, M, Math.min(endY(doc) + 6, 278));
-  footer(doc, `Generated by ${COMPANY.product}. 1 brass = 100 cu ft.`);
+  if (c.gstin) { doc.setFont("helvetica", "bold").text(safe(`GSTIN: ${c.gstin}`), mid, ty + 0.5, { align: "center" }); ty += 4.6; }
+  const boxH = Math.max(ty - y, c.logo ? 27 : 20);
+  picture(doc, c.logo, X + 3, y + 3, 32, boxH - 6);
+  doc.setDrawColor(...BLACK).setLineWidth(0.25).rect(X, y, W, boxH);
+  y += boxH;
+
+  // ---- client and site | number and date
+  const to = [client.name, client.address, client.phone && `Phone: ${client.phone}`, client.gstin && `GSTIN: ${client.gstin}`].filter(Boolean).join("\n");
+  autoTable(doc, {
+    ...base, startY: y, columnStyles: { 0: { cellWidth: 118 } },
+    body: [
+      [{ content: safe(`INVOICE TO :-\n${to}`) }, { content: safe(`INVOICE NUMBER :-\n${bill.bill_no}`) }],
+      [{ content: safe(`SITE :-\n${[site.name, site.location].filter(Boolean).join("\n")}`) }, { content: `INVOICE DATE :-\n${dmy(bill.bill_date)}` }],
+    ],
+    // Label in bold, the lines under it in normal weight.
+    willDrawCell: (d) => { d.cell.text = d.cell.text.map(() => ""); },
+    didDrawCell: (d) => {
+      const lines = doc.splitTextToSize(String((d.cell.raw as { content: string }).content), d.cell.width - 3.6) as string[];
+      lines.forEach((t, i) => doc.setFont("helvetica", i < 2 ? "bold" : "normal").setFontSize(9).setTextColor(...BLACK).text(t, d.cell.x + 1.8, d.cell.y + 4.4 + i * 3.65));
+    },
+  });
+
+  // ---- one row per trip; number and description only on the first row of each material
+  const columnStyles = { 0: { cellWidth: 14, halign: "center" }, 1: { cellWidth: 46 }, 2: { cellWidth: 24, halign: "center" }, 3: { cellWidth: 28, halign: "center" }, 4: { cellWidth: 25, halign: "center" }, 5: { cellWidth: 23, halign: "right" }, 6: { cellWidth: 30, halign: "right" } } as const;
+  let sr = 0;
+  const rows = groupItems(bill.items).map((r) => [
+    r.first ? String(++sr) : "", r.first ? safe(r.item.description.toUpperCase()) : "", r.item.date ? dmy(r.item.date) : "", safe(r.item.challan_no),
+    `${qty(r.item.quantity)} BRASS`, amount2(r.item.rate), amount2(Math.round(r.item.quantity * r.item.rate * 100) / 100),
+  ]);
+  autoTable(doc, {
+    ...base, styles: { ...base.styles, cellPadding: { horizontal: 1.8, vertical: 1.05 } }, startY: endY(doc), columnStyles, rowPageBreak: "avoid",
+    headStyles: { ...bold, fillColor: false, textColor: BLACK, halign: "center", valign: "middle", fontSize: 8.5 },
+    head: [["SR. NO.", "DESCRIPTION", "DATE", "CHALLAN NO.", "QUANTITY", "RATE", "AMOUNT"]], body: rows,
+  });
+
+  // ---- totals and footer stay together at the bottom of the last page
+  const totals = [["TOTAL TAXABLE AMOUNT :-", bill.subtotal], [`CGST ${qty(bill.cgst_percent)}% :-`, bill.cgst], [`SGST ${qty(bill.sgst_percent)}% :-`, bill.sgst], ["GRAND TOTAL :-", bill.total]] as const;
+  const b = c.bank_details;
+  const bank = [b.bank_name && `Bank Name: ${b.bank_name}`, b.account_no && `A/C No.: ${b.account_no}`, b.ifsc && `IFSC: ${b.ifsc}`, b.branch && `Branch: ${b.branch}`].filter(Boolean) as string[];
+  const ROW = 7, SIGN = 34, tailH = ROW * 4 + SIGN;
+  y = endY(doc);
+  if (y + tailH > BOTTOM) { doc.addPage(); y = TOP; }
+  else if (BOTTOM - tailH - y > 1) { // carry the column lines down to the totals
+    const h = BOTTOM - tailH - y;
+    doc.setDrawColor(...BLACK).setLineWidth(0.25).rect(X, y, W, h);
+    let x = X;
+    for (const k of [0, 1, 2, 3, 4, 5] as const) { x += columnStyles[k].cellWidth; doc.line(x, y, x, y + h); }
+    y += h;
+  }
+  const split = X + 112;
+  doc.setDrawColor(...BLACK).setLineWidth(0.25).rect(X, y, W, tailH).line(split, y, split, y + tailH);
+  const label = (t: string, x: number, at: number) => doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(...BLACK).text(t, x, at);
+  label("AMOUNT IN WORDS :-", X + 2, y + 5);
+  doc.setFont("helvetica", "normal").text(doc.splitTextToSize(amountInWords(bill.total), 107), X + 2, y + 10.5);
+  totals.forEach(([t, v], i) => {
+    label(t, split + 2, y + i * ROW + 4.7);
+    doc.setFont("helvetica", i === 3 ? "bold" : "normal").text(amount2(v), X + W - 2, y + i * ROW + 4.7, { align: "right" });
+    if (i) doc.line(split, y + i * ROW, X + W, y + i * ROW);
+  });
+  y += ROW * 4;
+  doc.line(X, y, X + W, y);
+  label("BANK DETAILS :-", X + 2, y + 5);
+  doc.setFont("helvetica", "normal");
+  let by = y + 10.5;
+  for (const t of bank) { const l = doc.splitTextToSize(safe(t), 107) as string[]; doc.text(l, X + 2, by); by += l.length * 4.6; }
+  const cx = (split + X + W) / 2;
+  doc.setFont("helvetica", "bold").setFontSize(9.5).text(doc.splitTextToSize(safe(`For ${issuerName(c)}`), 74), cx, y + 5.5, { align: "center" });
+  doc.setFontSize(9).text("AUTHORISED SIGNATURE", cx, y + SIGN - 3, { align: "center" });
+
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p).setFont("helvetica", "normal").setFontSize(6.5).setTextColor(150, 150, 150).text(POWERED, mid, 289, { align: "center" });
+    if (pages > 1) doc.text(`Page ${p} of ${pages}`, X + W, 289, { align: "right" });
+  }
+  if (print) doc.autoPrint();
   return out(doc);
 }
 
 /** Same colour numbers as --s-1 to --s-8 in globals.css */
 const PALETTE: RGB[] = [[37, 125, 224], [244, 114, 48], [0, 184, 148], [242, 166, 0], [238, 127, 172], [0, 138, 23], [106, 76, 226], [236, 70, 71]];
 
-export function reportPdf(month: string, scope: string, r: MonthlyReport, colors: Record<string, number>): Buffer {
+export function reportPdf(c: Issuer, month: string, scope: string, r: MonthlyReport, colors: Record<string, number>): Buffer {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const w = doc.internal.pageSize.getWidth();
-  header(doc, "MONTHLY REPORT", [fmtMonth(month), scope]);
+  const top = header(doc, c, "MONTHLY REPORT", [fmtMonth(month), scope]) + 6;
   const total = r.materials.reduce((a, m) => a + Number(m.brass), 0);
   const trips = r.materials.reduce((a, m) => a + m.trips, 0);
   const fuel = r.vehicles.reduce((a, v) => a + Number(v.fuel_l), 0);
@@ -132,12 +217,12 @@ export function reportPdf(month: string, scope: string, r: MonthlyReport, colors
   const tw = (w - 2 * M - 9) / 4;
   tiles.forEach(([label, value], i) => {
     const x = M + i * (tw + 3);
-    doc.setDrawColor(...LINE).roundedRect(x, 40, tw, 18, 1.5, 1.5);
-    doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(...GREY).text(label, x + 3, 46);
-    doc.setFont("helvetica", "bold").setFontSize(12).setTextColor(...INK).text(value, x + 3, 53.5);
+    doc.setDrawColor(...LINE).roundedRect(x, top, tw, 18, 1.5, 1.5);
+    doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(...GREY).text(label, x + 3, top + 6);
+    doc.setFont("helvetica", "bold").setFontSize(12).setTextColor(...INK).text(value, x + 3, top + 13.5);
   });
 
-  let y = 68;
+  let y = top + 28;
   const section = (t: string) => {
     if (y > 250) { doc.addPage(); y = 20; }
     doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(...INK).text(t, M, y);
@@ -172,6 +257,6 @@ export function reportPdf(month: string, scope: string, r: MonthlyReport, colors
     doc.text(`Working ${Math.round((r.working_seconds / run) * 100)}% (${shortDuration(r.working_seconds)})`, M, y + 10);
     doc.text(`Idle ${Math.round((r.idle_seconds / run) * 100)}% (${shortDuration(r.idle_seconds)})`, w - M, y + 10, { align: "right" });
   } else doc.setTextColor(...GREY).text("No excavator time recorded this month.", M, y);
-  footer(doc, `Generated by ${COMPANY.product} on ${fmtDateTime(Date.now())} IST. Fuel = round trips x distance / rated mileage.`);
+  footer(doc, `${POWERED}. Created ${fmtDateTime(Date.now())}. Fuel = round trips x distance / rated mileage.`);
   return out(doc);
 }

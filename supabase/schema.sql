@@ -12,13 +12,13 @@ create sequence if not exists public.bill_seq      start 1;
 
 -- ---------------------------------------------------------------- tables ----
 
--- A profile with no role has NO access. Roles are granted by an Admin, the
--- create-user script, or SQL; never by the person signing up.
+-- Every login has full access. A profile with no role has NO access: that is
+-- what a stranger gets if public sign-ups are left on.
 create table if not exists public.profiles (
   id         uuid primary key references auth.users(id) on delete cascade,
   login_id   text not null unique,
   full_name  text not null default '',
-  role       text check (role in ('Admin', 'Site Manager', 'Operator')),
+  role       text check (role = 'Admin'),
   created_at timestamptz not null default now()
 );
 
@@ -29,6 +29,7 @@ create table if not exists public.clients (
   phone          text not null default '',
   email          text not null default '',
   address        text not null default '',
+  gstin          text not null default '',
   created_at     timestamptz not null default now()
 );
 
@@ -57,6 +58,9 @@ create table if not exists public.sites (
   crusher_lng        double precision,
   route              jsonb,                       -- [[lat,lng], ...] crusher -> site
   distance_km        numeric(8,2) not null default 0 check (distance_km >= 0),
+  -- gate camera: any truck it reads is booked to this site
+  camera_id          text,
+  camera_stream_url  text not null default '',
   created_at         timestamptz not null default now()
 );
 create index if not exists sites_client_idx on public.sites(client_id);
@@ -71,10 +75,28 @@ create table if not exists public.camera_slots (
 );
 create index if not exists camera_slots_site_idx on public.camera_slots(site_id);
 
+-- The business using this ERP. One row; printed on every challan, invoice and report.
+create table if not exists public.company_settings (
+  id             smallint primary key default 1 check (id = 1),
+  company_name   text not null default '',
+  tagline        text not null default '',
+  address        text not null default '',
+  phone          text not null default '',
+  email          text not null default '',
+  gstin          text not null default '',
+  bank_details   jsonb not null default '{"bank_name": "", "account_no": "", "ifsc": "", "branch": ""}',
+  logo_url       text not null default '',   -- file in the erp-files bucket: branding/...
+  cgst_percent   numeric(5,2) not null default 2.5 check (cgst_percent between 0 and 50),
+  sgst_percent   numeric(5,2) not null default 2.5 check (sgst_percent between 0 and 50),
+  invoice_prefix text not null default 'INV-' check (length(invoice_prefix) <= 20),
+  updated_at     timestamptz not null default now()
+);
+insert into public.company_settings (id) values (1) on conflict (id) do nothing;
+
 create table if not exists public.material_rates (
   material       text primary key check (length(trim(material)) between 1 and 60),
   rate_per_brass numeric(12,2) not null check (rate_per_brass >= 0),
-  gst_percent    numeric(5,2)  not null check (gst_percent between 0 and 100)
+  gst_percent    numeric(5,2)  not null default 5 check (gst_percent between 0 and 100) -- no longer used: tax comes from company_settings
 );
 
 create table if not exists public.vehicles (
@@ -271,7 +293,49 @@ alter table public.material_loads drop constraint if exists material_loads_sourc
 alter table public.material_loads add constraint material_loads_source_check
   check (source in ('anpr', 'simulator', 'gate-camera', 'auto-camera', 'seed'));
 
--- -------------------------------------------------------------- functions ----
+-- Roles were removed: every login that had one now has full access.
+alter table public.profiles drop constraint if exists profiles_role_check;
+update public.profiles set role = 'Admin' where role in ('Site Manager', 'Operator');
+alter table public.profiles add constraint profiles_role_check check (role = 'Admin');
+
+alter table public.material_rates alter column gst_percent set default 5;
+alter table public.clients add column if not exists gstin text not null default '';
+alter table public.sites add column if not exists camera_id text;
+alter table public.sites add column if not exists camera_stream_url text not null default '';
+-- Gate cameras used to live in camera_slots, which now holds excavator views only
+update public.sites s set camera_id = c.camera_id, camera_stream_url = c.stream_url
+  from public.camera_slots c where c.site_id = s.id and c.kind = 'gate' and s.camera_id is null;
+delete from public.camera_slots where kind = 'gate';
+-- the demo's third site, to match GATE-A and GATE-B
+update public.sites set camera_id = 'GATE-C' where code = 'SITE-C' and camera_id = 'SITE-C-GATE';
+create unique index if not exists sites_camera_idx on public.sites (upper(camera_id));
+
+-- Invoices keep one editable row per trip
+alter table public.bills add column if not exists items jsonb;
+alter table public.bills add column if not exists month date;
+alter table public.bills add column if not exists cgst_percent numeric(5,2) not null default 2.5;
+alter table public.bills add column if not exists sgst_percent numeric(5,2) not null default 2.5;
+alter table public.bills add column if not exists cgst numeric(14,2) not null default 0;
+alter table public.bills add column if not exists sgst numeric(14,2) not null default 0;
+update public.bills b set
+  cgst = round(gst / 2, 2), sgst = gst - round(gst / 2, 2),
+  cgst_percent = case when subtotal > 0 then round(gst / subtotal * 50, 2) else 0 end,
+  sgst_percent = case when subtotal > 0 then round(gst / subtotal * 50, 2) else 0 end,
+  items = coalesce((
+    select jsonb_agg(jsonb_build_object('load_id', t.load_id, 'exc_id', t.exc_id, 'description', t.material, 'date', t.d,
+                     'challan_no', t.challan_no, 'quantity', t.brass, 'rate', t.rate) order by t.material, t.at, t.challan_no)
+    from (
+      select l.id load_id, null::uuid exc_id, l.material, (l.entry_at at time zone 'Asia/Kolkata')::date d, l.entry_at at, l.challan_no, l.brass,
+             coalesce((select (x ->> 'rate')::numeric from jsonb_array_elements(b.lines) x where x ->> 'material' = l.material limit 1), 0) rate
+      from public.material_loads l where l.bill_id = b.id
+      union all
+      select null::uuid, e.id, m.material, (e.exit_at at time zone 'Asia/Kolkata')::date, e.exit_at, '', e.brass,
+             coalesce((select (x ->> 'rate')::numeric from jsonb_array_elements(b.lines) x where x ->> 'material' = m.material limit 1), 0)
+      from public.excavation_loads e, lateral (select material from public.material_rates where kind = 'excavation' limit 1) m where e.bill_id = b.id
+    ) t), '[]')
+where items is null;
+
+-- -------------------------------------------------------------- functions
 
 -- Role of the signed-in user. SECURITY DEFINER so policies on profiles don't recurse.
 create or replace function public.app_role() returns text
@@ -292,7 +356,7 @@ begin
     case when new.email like '%@lunar-erp.local' then upper(split_part(new.email, '@', 1))
          else coalesce(new.email, new.id::text) end,
     coalesce(new.raw_user_meta_data ->> 'full_name', ''),
-    case when r in ('Admin', 'Site Manager', 'Operator') then r end
+    case when r in ('Admin', 'Site Manager', 'Operator') then 'Admin' end
   )
   on conflict (id) do nothing;
   return new;
@@ -306,12 +370,21 @@ insert into public.profiles (id, login_id)
 select id, case when email like '%@lunar-erp.local' then upper(split_part(email, '@', 1)) else coalesce(email, id::text) end
 from auth.users on conflict do nothing;
 
--- Every new site gets one gate camera, three excavator views and a machine
+-- Every new site gets a gate camera ID, three excavator views and a machine
+create or replace function public.site_defaults() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.camera_id := coalesce(nullif(trim(new.camera_id), ''), new.code || '-GATE');
+  return new;
+end $$;
+drop trigger if exists on_site_defaults on public.sites;
+create trigger on_site_defaults before insert on public.sites
+  for each row execute function public.site_defaults();
+
 create or replace function public.provision_site() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   insert into public.camera_slots (site_id, camera_id, kind, label) values
-    (new.id, new.code || '-GATE',  'gate',      'Main gate'),
     (new.id, new.code || '-EXC-1', 'excavator', 'Front view'),
     (new.id, new.code || '-EXC-2', 'excavator', 'Side view'),
     (new.id, new.code || '-EXC-3', 'excavator', 'Truck loading bay');
@@ -333,13 +406,17 @@ language plpgsql security definer set search_path = '' as $$
 declare
   v_key  text := regexp_replace(upper(p_plate), '[^A-Z0-9]', '', 'g');
   v_site uuid := p_site;
+  v_cam_site uuid;
   v_veh  public.vehicles;
   v_last timestamptz;
   v_load public.material_loads;
 begin
-  if v_site is null and p_camera is not null then
-    select site_id into v_site from public.camera_slots where upper(camera_id) = upper(p_camera);
-    if v_site is null then return jsonb_build_object('status', 'unknown_camera'); end if;
+  if p_camera is not null then
+    select id into v_cam_site from public.sites where upper(camera_id) = upper(p_camera);
+    if v_site is null and v_cam_site is null then return jsonb_build_object('status', 'unknown_camera'); end if;
+    -- never book a truck to one site when its camera belongs to another
+    if v_site is not null and v_cam_site <> v_site then return jsonb_build_object('status', 'camera_mismatch'); end if;
+    v_site := coalesce(v_site, v_cam_site);
   end if;
   if v_site is null then
     select id into v_site from public.sites where status = 'Active' order by created_at, code limit 1;
@@ -387,45 +464,88 @@ begin
   return jsonb_build_object('status', 'accepted', 'load', to_jsonb(v_load));
 end $$;
 
--- Bill the given unbilled loads (all must belong to one site). Rates are frozen into lines.
-create or replace function public.create_bill(p_site uuid, p_loads uuid[], p_exc uuid[] default '{}') returns uuid
-language plpgsql security definer set search_path = '' as $$
-declare v_bill uuid; v_client uuid; v_lines jsonb; v_sub numeric; v_gst numeric; n int; m int;
-begin
-  select client_id into v_client from public.sites where id = p_site;
-  if v_client is null then raise exception 'This site has no client. Link a client to the site first.'; end if;
-  p_loads := array(select distinct unnest(coalesce(p_loads, '{}')));
-  p_exc   := array(select distinct unnest(coalesce(p_exc, '{}')));
+-- Next free number for the prefix set in Company Profile: INV-00004
+create or replace function public.next_invoice_no() returns text
+language sql stable security definer set search_path = '' as $$
+  with c as (select invoice_prefix p from public.company_settings where id = 1),
+  n as (select coalesce(max(substring(b.bill_no from length(c.p) + 1)::bigint), 0) + 1 v from c
+        left join public.bills b on left(b.bill_no, length(c.p)) = c.p and substring(b.bill_no from length(c.p) + 1) ~ '^[0-9]{1,12}$')
+  select c.p || lpad(n.v::text, greatest(5, length(n.v::text)), '0') from c, n
+$$;
+alter table public.bills alter column bill_no set default public.next_invoice_no();
 
-  perform 1 from public.material_loads   where id = any(p_loads) order by id for update;
-  perform 1 from public.excavation_loads where id = any(p_exc)   order by id for update;
-  select count(*) into n from public.material_loads   where id = any(p_loads) and site_id = p_site and bill_id is null;
-  select count(*) into m from public.excavation_loads where id = any(p_exc)   and site_id = p_site and bill_id is null;
-  if n + m = 0 or n <> cardinality(p_loads) or m <> cardinality(p_exc) then
-    raise exception 'There are no unbilled loads to bill, or some of them are already billed.';
+-- Create (p_bill null) or rewrite an invoice from its edited rows, atomically.
+-- Totals are worked out here. Trips taken off the invoice become unbilled again.
+create or replace function public.save_invoice(
+  p_bill uuid, p_site uuid, p_no text, p_date date, p_month date, p_items jsonb, p_cgst numeric, p_sgst numeric
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_id uuid := p_bill; v_client uuid; v_items jsonb; v_lines jsonb; v_sub numeric; v_c numeric; v_s numeric;
+  v_loads uuid[]; v_exc uuid[]; n int; m int;
+begin
+  if p_bill is null then
+    select client_id into v_client from public.sites where id = p_site;
+    if v_client is null then raise exception 'This site has no client. Link a client to the site first.'; end if;
+  else
+    perform 1 from public.bills where id = p_bill and site_id = p_site for update;
+    if not found then raise exception 'Invoice not found.'; end if;
+  end if;
+  select array_agg((i ->> 'load_id')::uuid) filter (where i ->> 'load_id' is not null),
+         array_agg((i ->> 'exc_id')::uuid)  filter (where i ->> 'exc_id'  is not null)
+    into v_loads, v_exc from jsonb_array_elements(p_items) i;
+  v_loads := coalesce(v_loads, '{}'); v_exc := coalesce(v_exc, '{}');
+
+  perform 1 from public.material_loads   where id = any(v_loads) order by id for update;
+  perform 1 from public.excavation_loads where id = any(v_exc)   order by id for update;
+  select count(*) into n from public.material_loads   where id = any(v_loads) and site_id = p_site and (bill_id is null or bill_id = p_bill);
+  select count(*) into m from public.excavation_loads where id = any(v_exc)   and site_id = p_site and (bill_id is null or bill_id = p_bill);
+  if n <> cardinality(v_loads) or m <> cardinality(v_exc) then
+    raise exception 'Some of these trips were billed on another invoice or deleted meanwhile. Reload the page to get the current list.';
   end if;
 
-  with q as (
-    select material, brass from public.material_loads where id = any(p_loads)
-    union all
-    select (select material from public.material_rates where kind = 'excavation' limit 1), brass
-    from public.excavation_loads where id = any(p_exc)
-  ), g as (
-    select q.material, count(*) trips, sum(q.brass) qty, r.rate_per_brass rate, r.gst_percent gst,
-           round(sum(q.brass) * r.rate_per_brass, 2) amount
-    from q join public.material_rates r using (material)
-    group by q.material, r.rate_per_brass, r.gst_percent
-  )
-  select jsonb_agg(jsonb_build_object('material', material, 'trips', trips, 'brass', qty, 'rate', rate, 'gst_percent', gst, 'amount', amount) order by material),
-         sum(amount), sum(round(amount * gst / 100, 2))
-    into v_lines, v_sub, v_gst from g;
+  select jsonb_agg(jsonb_build_object('load_id', i -> 'load_id', 'exc_id', i -> 'exc_id', 'description', i ->> 'description', 'date', i ->> 'date',
+           'challan_no', i ->> 'challan_no', 'quantity', (i ->> 'quantity')::numeric, 'rate', (i ->> 'rate')::numeric) order by o),
+         sum(round((i ->> 'quantity')::numeric * (i ->> 'rate')::numeric, 2))
+    into v_items, v_sub from jsonb_array_elements(p_items) with ordinality t(i, o);
+  if v_items is null then raise exception 'Add at least one row.'; end if;
+  v_c := round(v_sub * p_cgst / 100, 2);
+  v_s := round(v_sub * p_sgst / 100, 2);
+  select jsonb_agg(jsonb_build_object('material', d, 'trips', c, 'brass', qty, 'rate', rate, 'gst_percent', p_cgst + p_sgst, 'amount', amt) order by d)
+    into v_lines from (
+      select i ->> 'description' d, (i ->> 'rate')::numeric rate, count(*) c, sum((i ->> 'quantity')::numeric) qty,
+             sum(round((i ->> 'quantity')::numeric * (i ->> 'rate')::numeric, 2)) amt
+      from jsonb_array_elements(v_items) i group by 1, 2) g;
 
-  insert into public.bills (client_id, site_id, lines, subtotal, gst, total)
-    values (v_client, p_site, v_lines, v_sub, v_gst, v_sub + v_gst) returning id into v_bill;
-  update public.material_loads   set bill_id = v_bill where id = any(p_loads);
-  update public.excavation_loads set bill_id = v_bill where id = any(p_exc);
-  return v_bill;
+  if v_id is null then
+    insert into public.bills (bill_no, client_id, site_id, bill_date, month, items, lines, subtotal, cgst_percent, sgst_percent, cgst, sgst, gst, total)
+    values (coalesce(nullif(trim(p_no), ''), public.next_invoice_no()), v_client, p_site, p_date, p_month, v_items, v_lines, v_sub, p_cgst, p_sgst, v_c, v_s, v_c + v_s, v_sub + v_c + v_s)
+    returning id into v_id;
+  else
+    update public.bills set bill_no = coalesce(nullif(trim(p_no), ''), bill_no), bill_date = p_date, month = p_month, items = v_items, lines = v_lines,
+      subtotal = v_sub, cgst_percent = p_cgst, sgst_percent = p_sgst, cgst = v_c, sgst = v_s, gst = v_c + v_s, total = v_sub + v_c + v_s
+    where id = v_id;
+    update public.material_loads   set bill_id = null where bill_id = v_id and id <> all(v_loads);
+    update public.excavation_loads set bill_id = null where bill_id = v_id and id <> all(v_exc);
+  end if;
+  update public.material_loads   set bill_id = v_id where id = any(v_loads);
+  update public.excavation_loads set bill_id = v_id where id = any(v_exc);
+  return v_id;
 end $$;
+
+-- Invoice the given unbilled loads at current rates (used by the demo data)
+create or replace function public.create_bill(p_site uuid, p_loads uuid[], p_exc uuid[] default '{}') returns uuid
+language sql security definer set search_path = '' as $$
+  select public.save_invoice(null, p_site, null, (now() at time zone 'Asia/Kolkata')::date, null,
+    (select jsonb_agg(jsonb_build_object('load_id', t.load_id, 'exc_id', t.exc_id, 'description', t.material, 'date', (t.at at time zone 'Asia/Kolkata')::date,
+       'challan_no', t.challan_no, 'quantity', t.brass, 'rate', r.rate_per_brass) order by t.material, t.at, t.challan_no)
+     from (select id load_id, null::uuid exc_id, material, entry_at at, challan_no, brass from public.material_loads where id = any(p_loads)
+           union all
+           select null, id, (select material from public.material_rates where kind = 'excavation' limit 1), exit_at, '', brass from public.excavation_loads where id = any(p_exc)) t
+     join public.material_rates r using (material)),
+    c.cgst_percent, c.sgst_percent)
+  from public.company_settings c where c.id = 1
+$$;
 
 -- Change machine state, closing the running session. Runs with the caller's own RLS.
 create or replace function public.set_machine_state(p_machine uuid, p_state text) returns void
@@ -569,40 +689,28 @@ select c.id client_id,
 from public.clients c
 left join (select client_id, sum(total) billed, sum(paid_amount) paid from public.bills group by client_id) b on b.client_id = c.id;
 
--- Material names without prices, for everyone with a role (Operators can't see rates)
+-- Material names and colours
 create or replace view public.materials as
 select material, kind, active, color from public.material_rates where (select public.app_role()) is not null;
 
 -- --------------------------------------------------- row level security ----
--- Admin: everything. Site Manager: runs sites/loads/excavators, reads the rest.
--- Operator: only sees vehicles + sites (needed by /tracker and /gate-camera).
--- Gate loads, bills, pings and files are written only by the server (service key)
--- after it has checked the caller's role.
+-- Every login with access sees and edits everything; anyone else sees nothing.
+-- Gate loads, invoices, pings and files are written only by the server (service key).
 
 do $$
 declare t text;
 begin
   foreach t in array array['profiles','clients','sites','camera_slots','material_rates','vehicles','bills','material_loads',
-    'machines','machine_sessions','excavation_loads','vehicle_status','gps_pings','anpr_scans','documents','material_samples'] loop
+    'machines','machine_sessions','excavation_loads','vehicle_status','gps_pings','anpr_scans','documents','material_samples','company_settings'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
     execute format('grant all on public.%I to service_role', t);
     execute format('drop policy if exists admin_all on public.%I', t);
-    execute format('create policy admin_all on public.%I for all to authenticated using ((select public.app_role()) = ''Admin'') with check ((select public.app_role()) = ''Admin'')', t);
-  end loop;
-  foreach t in array array['clients','sites','camera_slots','material_rates','vehicles','bills','material_loads',
-    'machines','machine_sessions','excavation_loads','vehicle_status','anpr_scans','documents'] loop
-    execute format('drop policy if exists manager_read on public.%I', t);
-    execute format('create policy manager_read on public.%I for select to authenticated using ((select public.app_role()) = ''Site Manager'')', t);
-  end loop;
-  foreach t in array array['sites','camera_slots','machines','machine_sessions','excavation_loads','material_samples'] loop
+    execute format('drop policy if exists manager_read on public.%I', t);   -- from older versions
     execute format('drop policy if exists manager_write on public.%I', t);
-    execute format('create policy manager_write on public.%I for all to authenticated using ((select public.app_role()) = ''Site Manager'') with check ((select public.app_role()) = ''Site Manager'')', t);
-  end loop;
-  foreach t in array array['sites','vehicles','material_samples'] loop
     execute format('drop policy if exists operator_read on public.%I', t);
-    execute format('create policy operator_read on public.%I for select to authenticated using ((select public.app_role()) = ''Operator'')', t);
+    execute format('create policy admin_all on public.%I for all to authenticated using ((select public.app_role()) = ''Admin'') with check ((select public.app_role()) = ''Admin'')', t);
   end loop;
 end $$;
 drop policy if exists own_profile on public.profiles;
@@ -614,15 +722,15 @@ grant usage, select on all sequences in schema public to authenticated, service_
 
 revoke execute on function
   public.record_gate_scan(text, text, uuid, text, numeric, text, boolean, numeric, uuid, boolean),
-  public.create_bill(uuid, uuid[], uuid[]),
+  public.create_bill(uuid, uuid[], uuid[]), public.save_invoice(uuid, uuid, text, date, date, jsonb, numeric, numeric), public.next_invoice_no(),
   public.record_ping(uuid, double precision, double precision, numeric, numeric),
   public.raw_log_stats(timestamptz), public.export_raw_logs(text, timestamptz, bigint, int), public.purge_raw_logs(timestamptz),
-  public.handle_new_user(), public.provision_site(),
+  public.handle_new_user(), public.provision_site(), public.site_defaults(),
   public.app_role(), public.set_machine_state(uuid, text), public.monthly_report(date, uuid)
   from public, anon, authenticated;
 grant execute on function
   public.record_gate_scan(text, text, uuid, text, numeric, text, boolean, numeric, uuid, boolean),
-  public.create_bill(uuid, uuid[], uuid[]),
+  public.create_bill(uuid, uuid[], uuid[]), public.save_invoice(uuid, uuid, text, date, date, jsonb, numeric, numeric), public.next_invoice_no(),
   public.record_ping(uuid, double precision, double precision, numeric, numeric),
   public.raw_log_stats(timestamptz), public.export_raw_logs(text, timestamptz, bigint, int), public.purge_raw_logs(timestamptz)
   to service_role;
@@ -632,7 +740,7 @@ grant execute on function public.app_role(), public.set_machine_state(uuid, text
 -- ---------------------------------------------------------------- storage ----
 -- Private bucket. The server hands out short-lived signed links after a role check,
 -- so no storage policies are needed. Folders appear when the first file is saved:
---   challans/  bills/  monthly-reports/  snapshots/
+--   challans/  bills/  monthly-reports/  snapshots/  branding/
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('erp-files', 'erp-files', false, 20971520)
 on conflict (id) do update set public = false;
@@ -667,14 +775,13 @@ begin
     (sc, c3, 'SITE-C', 'Kharadi Warehouse', 'Kharadi, Pune', 'Completed', 7500, 6, 37.5,
       0, 0, 0, null, 18.5510, 73.9410, 'Wagholi Stone Crusher', 18.5808, 73.9787, null, 6.5, now() - interval '90 days');
 
-  update public.camera_slots set camera_id = 'GATE-A' where camera_id = 'SITE-A-GATE';
-  update public.camera_slots set camera_id = 'GATE-B' where camera_id = 'SITE-B-GATE';
+  update public.sites set camera_id = replace(code, 'SITE', 'GATE') where id in (sa, sb, sc);
 
-  insert into public.vehicles (plate, type, default_material, capacity_brass, mileage_kmpl, tank_litres, fuel_level_pct, puc_expiry, insurance_expiry, passing_expiry, created_at) values
-    ('MH 12 CT 0705', 'Tipper (6 wheel)',  'Crush Sand',   3,   4.2, 160, 72, today + 5,   today + 210, today + 400, now() - interval '4 minutes'),
-    ('MH 12 DE 4412', 'Hyva (10 wheel)',   'Metal 60mm',   4,   3.1, 300, 58, today + 95,  today + 6,   today + 320, now() - interval '3 minutes'),
-    ('MH 14 XY 9081', 'Tipper (6 wheel)',  'Plaster Sand', 2.5, 4.8, 160, 41, today + 120, today + 180, today + 105, now() - interval '2 minutes'),
-    ('MH 12 AB 3319', 'Tipper (6 wheel)',  'Crush Sand',   3,   4.4, 160, 86, today + 150, today + 240, today + 500, now() - interval '1 minute');
+  insert into public.vehicles (plate, default_material, capacity_brass, mileage_kmpl, tank_litres, fuel_level_pct, puc_expiry, insurance_expiry, passing_expiry, created_at) values
+    ('MH 12 CT 0705', 'Crush Sand',   3,   4.2, 160, 72, today + 5,   today + 210, today + 400, now() - interval '4 minutes'),
+    ('MH 12 DE 4412', 'Metal 60mm',   4,   3.1, 300, 58, today + 95,  today + 6,   today + 320, now() - interval '3 minutes'),
+    ('MH 14 XY 9081', 'Plaster Sand', 2.5, 4.8, 160, 41, today + 120, today + 180, today + 105, now() - interval '2 minutes'),
+    ('MH 12 AB 3319', 'Crush Sand',   3,   4.4, 160, 86, today + 150, today + 240, today + 500, now() - interval '1 minute');
 
   -- 42 loads to Site A (132 brass), 10 to Site B, 12 to the completed site
   insert into public.material_loads (site_id, vehicle_id, plate, material, brass, entry_at, source, camera_id, confidence)
@@ -685,7 +792,7 @@ begin
     union all
     select sb, i, 1 + (10 - i), time '17:10' + (i % 5) * interval '6 minutes', 'GATE-B' from generate_series(1, 10) i
     union all
-    select sc, i, 52 - i / 2, case when i % 2 = 1 then time '10:05' else time '15:25' end, 'SITE-C-GATE' from generate_series(1, 12) i
+    select sc, i, 52 - i / 2, case when i % 2 = 1 then time '10:05' else time '15:25' end, 'GATE-C' from generate_series(1, 12) i
   ) x
   join (select *, row_number() over (order by created_at) rn from public.vehicles) v on v.rn = 1 + (x.i - 1) % 4
   order by 6;

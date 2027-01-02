@@ -25,7 +25,7 @@ export function LoginForm({ next }: { next: string }) {
         setBusy(false);
       }
     }}>
-      <Field label="User ID or email"><Input name="id" required autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="LUNAR-01" /></Field>
+      <Field label="User ID"><Input name="id" required autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="LUNAR-01" /></Field>
       <div className="relative">
         <Field label="Password"><Input name="password" type={show ? "text" : "password"} required autoComplete="current-password" className="pr-12" /></Field>
         <button type="button" onClick={() => setShow(!show)} aria-label={show ? "Hide password" : "Show password"} className="absolute right-0 bottom-0 grid size-11 place-items-center text-muted">{show ? <EyeOff size={18} /> : <Eye size={18} />}</button>

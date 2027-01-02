@@ -4,9 +4,13 @@ LUNAR ERP phone-camera bridge.
 Reads number plates from a phone camera (IP Webcam / DroidCam) or a webcam and
 posts each truck to the ERP:  POST /api/anpr/scan
 
-    python anpr_server.py --source http://192.168.1.20:8080/video
-    python anpr_server.py --source 0                     # laptop webcam
+    python anpr_server.py --site "Site A" --camera "GATE-A" --source "http://192.168.1.20:8080/video"
+    python anpr_server.py --site "Site B" --camera "GATE-B" --source "rtsp://user:pass@192.168.1.64:554/stream1"
+    python anpr_server.py --site "Site A" --source 0     # laptop webcam
     python anpr_server.py --image truck.jpg --dry-run    # test one photo
+
+Run one copy per site, each in its own terminal. --site decides where the trucks
+are booked; --camera is the Camera ID saved on that site.
 
 Settings come from the command line, then the environment, then ../.env.local.
 """
@@ -20,6 +24,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+# Read RTSP cameras over TCP: UDP drops packets on Wi-Fi and smears the plate.
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
 import cv2
 import numpy as np
@@ -113,14 +120,17 @@ def send(args, plate: str, confidence: float, frame: np.ndarray) -> float:
     if w > 1280:
         frame = cv2.resize(frame, (1280, int(h * 1280 / w)), interpolation=cv2.INTER_AREA)
     jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 82])[1].tobytes()
-    (snap_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{plate.replace(' ', '')}.jpg").write_bytes(jpg)
+    (snap_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^A-Za-z0-9]+', '-', args.name)}-{plate.replace(' ', '')}.jpg").write_bytes(jpg)
     print(f"[plate] {plate}  confidence {confidence:.0%}")
     if args.dry_run:
         print("        dry run, not sent")
         return args.cooldown
 
-    body = {"plateNumber": plate, "cameraId": args.camera_id, "confidence": round(confidence, 4),
-            "snapshotBase64": base64.b64encode(jpg).decode()}
+    body = {"plateNumber": plate, "confidence": round(confidence, 4), "snapshotBase64": base64.b64encode(jpg).decode()}
+    if args.site:
+        body["site"] = args.site
+    if args.camera:
+        body["cameraId"] = args.camera
     if args.material:
         body["materialType"] = args.material
     try:
@@ -134,7 +144,7 @@ def send(args, plate: str, confidence: float, frame: np.ndarray) -> float:
     except ValueError:
         data = {}
     if r.status_code == 201:
-        print(f"        saved as {data['challanNo']}: {data['brass']} brass of {data['material']}")
+        print(f"        saved as {data['challanNo']}: {data['brass']} brass of {data['material']}, {args.name}")
         for warning in data.get("warnings", []):
             print("        warning:", warning)
         return args.cooldown
@@ -149,6 +159,7 @@ class Camera:
 
     def __init__(self, source: str):
         self.source = int(source) if source.isdigit() else source
+        self.shown = re.sub(r"//[^/@]*@", "//", source)  # never print the camera password
         self.frame: np.ndarray | None = None
         self.stamp = 0
         self.running = True
@@ -160,11 +171,11 @@ class Camera:
         while self.running:
             cap = cv2.VideoCapture(self.source)
             if not cap.isOpened():
-                print(f"[camera] can't open {self.source}. Check the address and Wi-Fi. Trying again in 3s.")
+                print(f"[camera] can't open {self.shown}. Check the address and Wi-Fi. Trying again in 3s.")
                 cap.release()
                 time.sleep(3)
                 continue
-            print(f"[camera] connected to {self.source}")
+            print(f"[camera] connected to {self.shown}")
             while self.running:
                 ok, frame = cap.read()
                 if not ok:
@@ -192,7 +203,8 @@ def main() -> int:
     p.add_argument("--image", help="read one photo and exit")
     p.add_argument("--erp-url", default=os.getenv("ERP_URL", "http://localhost:3000"))
     p.add_argument("--api-key", default=os.getenv("ANPR_WEBHOOK_SECRET", ""), help="same value as ANPR_WEBHOOK_SECRET in the ERP")
-    p.add_argument("--camera-id", default=os.getenv("ANPR_CAMERA_ID", "GATE-A"), help="gate camera ID; decides which site gets the load")
+    p.add_argument("--site", default=os.getenv("ANPR_SITE", ""), help='site name or code as in the ERP, for example "Site A"')
+    p.add_argument("--camera", "--camera-id", dest="camera", default=os.getenv("ANPR_CAMERA_ID", ""), help="Camera ID saved on the site, for example GATE-A")
     p.add_argument("--material", help="leave out to use each vehicle's default material")
     p.add_argument("--cooldown", type=float, default=60, help="seconds to ignore the same plate (default 60)")
     p.add_argument("--min-confidence", type=float, default=0.35)
@@ -203,6 +215,9 @@ def main() -> int:
     p.add_argument("--gpu", action="store_true", help="use an NVIDIA GPU")
     args = p.parse_args()
     args.erp_url = args.erp_url.rstrip("/")
+    if not args.site and not args.camera:
+        args.camera = "GATE-A"
+    args.name = " / ".join(x for x in (args.site, args.camera) if x)
     if args.insecure:
         requests.packages.urllib3.disable_warnings()
     if not args.dry_run and not args.api_key:
@@ -229,7 +244,7 @@ def main() -> int:
     ignore_until: dict[str, float] = {}  # a truck still in view stays ignored until it leaves
     sent: set[str] = set()
     seen, last_plate, last_stamp, label = 0, "", 0, ""
-    print("Watching for plates. Press Ctrl+C to stop (or Q in the preview window).")
+    print(f"Watching {args.name} for plates. Press Ctrl+C to stop (or Q in the preview window).")
     try:
         while True:
             frame, stamp = cam.latest()
@@ -255,7 +270,7 @@ def main() -> int:
                 try:
                     view = cv2.resize(frame, (960, int(frame.shape[0] * 960 / frame.shape[1])))
                     cv2.putText(view, label or "Looking for a plate", (16, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 200, 255), 3)
-                    cv2.imshow("LUNAR gate camera", view)
+                    cv2.imshow(f"LUNAR gate camera - {args.name}", view)
                     if cv2.waitKey(1) & 0xFF == ord("q"):
                         break
                 except cv2.error:

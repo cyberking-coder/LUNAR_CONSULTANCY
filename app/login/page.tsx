@@ -6,8 +6,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const target = typeof next === "string" && /^\/[a-z]/i.test(next) ? next : "/";
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-5 py-12">
-      <p className="font-display text-5xl font-bold">LUNAR ERP</p>
-      <p className="mt-1 text-muted">Material supplies and excavation, by LUNAR Consultancy</p>
+      <h1 className="text-5xl font-bold">LUNAR ERP</h1>
+      <p className="mt-1 text-muted">For material suppliers and excavation services</p>
       <LoginForm next={target} />
     </main>
   );

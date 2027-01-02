@@ -30,16 +30,27 @@ export function SiteForm({ site, clients, onSaved }: { site?: Site; clients: Cli
         crusher_name: s("crusher_name") || "Crusher", crusher_lat: num("crusher_lat"), crusher_lng: num("crusher_lng"), lat: num("lat"), lng: num("lng"),
         distance_km: num("distance_km") ?? 0,
       };
+      // The gate camera ID is what links a scan to this site, so it is never left empty.
+      const stream = s("camera_stream_url");
+      if (stream && !/^(https?|rtsp):\/\/\S+$/i.test(stream)) throw new Error("The camera stream address must start with http://, https:// or rtsp://");
+      row.camera_id = s("camera_id") || (site ? `${site.code}-GATE` : null);
+      row.camera_stream_url = stream;
       // A saved route drawn between old points is wrong once either end moves.
       if (site && (["lat", "lng", "crusher_lat", "crusher_lng"] as const).some((k) => row[k] !== site[k])) row.route = null;
-      if (site) await qWrite(db().from("sites").update(row).eq("id", site.id).select("id"));
-      else await q(db().from("sites").insert(row));
+      try {
+        if (site) await qWrite(db().from("sites").update(row).eq("id", site.id).select("id"));
+        else await q(db().from("sites").insert(row));
+      } catch (e) { throw /already exists/.test((e as Error).message) ? new Error("Another site already uses that camera ID.") : e; }
       onSaved();
     }}>
       <Field label="Site name" wide><Input name="name" required defaultValue={site?.name} /></Field>
       <Field label="Client"><Select name="client_id" defaultValue={site?.client_id ?? ""} options={[{ value: "", label: "No client yet" }, ...clients.map((c) => ({ value: c.id, label: c.name }))]} /></Field>
       <Field label="Status"><Select name="status" defaultValue={site?.status ?? "Active"} options={["Active", "On Hold", "Completed"]} /></Field>
       <Field label="Location" wide><Input name="location" defaultValue={site?.location} /></Field>
+
+      <h3 className="text-lg sm:col-span-2">Gate camera</h3>
+      <Field label="Camera ID" wide hint="Every truck this camera reads is booked to this site. Leave empty to get one automatically."><Input name="camera_id" maxLength={60} defaultValue={site?.camera_id ?? ""} placeholder="GATE-A" spellCheck={false} className="font-mono" /></Field>
+      <Field label="Camera stream address" wide hint="CCTV or phone camera app. IP Webcam on Android uses http://phone-ip:8080/video"><Input name="camera_stream_url" defaultValue={site?.camera_stream_url} placeholder="http://192.168.1.20:8080/video" inputMode="url" spellCheck={false} className="font-mono" /></Field>
 
       <h3 className="text-lg sm:col-span-2">Material target</h3>
       <Field label="Site area (sq ft)"><NumberInput value={area} onChange={(e) => setArea(e.target.value)} /></Field>
