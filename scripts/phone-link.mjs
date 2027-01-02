@@ -16,11 +16,11 @@ function connect() {
     const url = text.match(/tunneled with tls[^\n]*?(https:\/\/[a-z0-9.-]+)(?=\s)/i)?.[1] ?? text.match(/https:\/\/[a-z0-9-]+\.lhr\.(?:life|rocks|pro)(?=\s)/i)?.[0];
     if (!url) return;
     text = ""; found = true;
-    writeFileSync(file, url);
+    writeFileSync(file, `${url} ${process.pid}`); // the number shows the ERP that this is still running
     console.log(`\n  Your ERP is open at:  ${url}\n\n  In the ERP: Vehicle Details > Connect phone GPS, and scan the code.\n  Keep this window open. Press Ctrl+C to close the address.\n`);
   });
   child.stderr.on("data", (d) => { errors = (errors + d).slice(-500); });
-  child.on("error", () => { console.error("ssh was not found. Run this in Git Bash."); stopping = true; forget(); process.exit(1); });
+  child.on("error", () => { console.error("ssh was not found on this computer. Start the ERP from Git Bash."); stopping = true; forget(); process.exit(1); });
   child.on("exit", () => {
     forget();
     if (stopping) return;
@@ -29,6 +29,8 @@ function connect() {
   });
 }
 const stop = () => { stopping = true; child?.kill(); forget(); process.exit(0); };
+// Started by the ERP itself: close together with it.
+if (process.argv.includes("--with-erp")) process.stdin.on("end", stop).on("error", stop).resume();
 process.on("SIGINT", stop); process.on("SIGTERM", stop);
 console.log(`Opening a secure address for http://localhost:${port} ...`);
 connect();

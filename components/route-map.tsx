@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import { ExternalLink, LocateFixed, Route } from "lucide-react";
 import { bearing, haversineKm } from "@/lib/domain";
-import { area, detailed, placePin, satellite, streets, text } from "@/lib/map";
+import { area, placePin, roads, satellite, streets, text } from "@/lib/map";
 import type { Crusher, LatLng } from "@/lib/types";
 
 /** Hywa from above, nose up (north). */
@@ -48,7 +48,7 @@ export default function RouteMap({ route, real, crusher, site, crushers, truck, 
     const m = L.map(box.current!).setView([18.5204, 73.8567], 11);
     map.current = m;
     const plain = streets().addTo(m);
-    L.control.layers({ Map: plain, Detailed: detailed(), Satellite: satellite() }, undefined, { collapsed: false }).addTo(m);
+    L.control.layers({ Map: plain, Roads: roads(), Satellite: satellite() }, undefined, { collapsed: false }).addTo(m);
     L.control.scale({ imperial: false }).addTo(m);
     m.on("dragstart", () => { following.current = false; setFollow(false); });
     areas.current = L.layerGroup().addTo(m);

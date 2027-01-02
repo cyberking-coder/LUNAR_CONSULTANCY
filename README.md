@@ -2,7 +2,7 @@
 
 White-label operations system for building material suppliers (plaster sand, crush sand, metal 60mm) and excavation service providers (murrum / mud).
 
-Next.js 16, TypeScript, Tailwind CSS, Supabase, Framer Motion, Leaflet with OpenStreetMap / CARTO maps, OSRM roads, Recharts, jsPDF. Needs Node.js 20.9 or newer.
+Next.js 16, TypeScript, Tailwind CSS, Supabase, Framer Motion, Leaflet with OpenStreetMap and Esri maps, OSRM roads, Recharts, jsPDF. Needs Node.js 20.9 or newer.
 
 ## Setup
 
@@ -100,19 +100,15 @@ For each truck of murrum leaving, choose the truck, take the loading and exit ph
 
 ## GPS
 
-To use a phone as a truck's tracker, keep `npm run dev` running and open a second terminal:
+In **Vehicle Details** tap **Connect phone GPS** on the truck, then **Show code**. Scan the code with the phone and tap **Start**.
 
-```bash
-npm run phone-link
-```
+**Show code** opens a temporary https address for this computer, so the phone can use its own mobile data. It uses `ssh` and the free [localhost.run](https://localhost.run) service, which carries the traffic between the phone and this computer. While it runs, anyone with the address can open the login page; **Turn off phone address** or stopping the ERP closes it. `npm run phone-link` does the same from a second terminal.
 
-It prints a temporary https address, so the phone can use its own mobile data. It uses `ssh` and the free [localhost.run](https://localhost.run) service, which carries the traffic between the phone and this computer. While it runs, anyone with the address can open the login page; stop it with Ctrl+C.
-
-In **Vehicle Details** tap **Connect phone GPS** on the truck, scan the code with the phone and tap **Start**. The phone needs no login, and its link can only send that truck's position. **Disconnect phone** ends the link. After a restart of `phone-link` the address changes: scan the new code. On an https website no extra address is needed.
+The phone needs no login, and its link can only send that truck's position. **Disconnect phone** ends the link. After a restart or a lost connection the address changes: scan the new code. On an https website no extra address is needed.
 
 Phone GPS and site cameras also work in **Live Demo**. The demo camera opens only when the ERP is used on the computer that runs it (or its own network), because anyone can start a demo. A demo is removed after a day, so its connections are made again in the next one.
 
-**Live Fleet Tracking** shows the truck on a street, detailed or satellite map with speed, direction and distance. Fuel level and engine stay blank until a device with those sensors is fitted.
+**Live Fleet Tracking** shows the truck on a street or satellite map with speed, direction and distance. Fuel level and engine stay blank until a device with those sensors is fitted.
 
 A signed-in phone can also open **GPS Tracker**, choose the truck and tap **Start**. A GPS device can send `{"deviceId", "lat", "lng", "speedKmh"}` to `/api/tracking/ping` with the device key, once its ID is saved on the vehicle.
 

@@ -3,7 +3,8 @@ import { PhoneGps } from "@/components/phone-gps";
 import { Plate } from "@/components/ui";
 import { vehicleOfToken } from "@/lib/gps";
 
-export const metadata: Metadata = { title: "GPS Tracker", robots: { index: false }, referrer: "no-referrer" };
+// OpenStreetMap needs to see which site asks. Only the address is sent, never the code in the link.
+export const metadata: Metadata = { title: "GPS Tracker", robots: { index: false }, referrer: "strict-origin" };
 
 /** Opened by scanning a truck's code. Needs no login and can only send this truck's position. */
 export default async function GpsLinkPage({ params }: { params: Promise<{ token: string }> }) {
