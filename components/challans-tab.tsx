@@ -1,10 +1,12 @@
 "use client";
 import { useDeferredValue, useState } from "react";
-import { Download, Eye, ImageIcon } from "lucide-react";
+import { Download, Eye } from "lucide-react";
 import { fmtDateTime, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { Load, Site } from "@/lib/types";
+import { ChallanViewer } from "./challan-viewer";
 import { q, useData } from "./hooks";
+import { ProofCount } from "./proof-count";
 import { MaterialTag, useMaterials } from "./materials";
 import { btnClass, Button, Card, Empty, Field, Input, Plate, Select, Table, Waiting } from "./ui";
 
@@ -16,6 +18,7 @@ export function ChallansTab() {
   const [material, setMaterial] = useState("");
   const [plate, setPlate] = useState("");
   const [limit, setLimit] = useState(PAGE);
+  const [viewing, setViewing] = useState<Load | null>(null);
   const search = useDeferredValue(plate.toUpperCase().replace(/[^A-Z0-9]/g, ""));
   const sites = useData("challan-sites", () => q<Pick<Site, "id" | "name">[]>(db().from("sites").select("id, name").order("created_at")));
   const { data: rows, error, reload } = useData(`challans-${site}-${material}-${search}-${limit}`, async () => {
@@ -34,7 +37,7 @@ export function ChallansTab() {
         <Field label="Number plate"><Input value={plate} onChange={(e) => setPlate(e.target.value)} placeholder="0705" /></Field>
       </div>
       {!rows ? <Waiting error={error} retry={reload} /> : !rows.length ? <Empty>No challans match these filters.</Empty> : (
-        <Table head={["Challan", "Entry time", "Vehicle", "Material", "Brass", "Site", ""]}>
+        <Table head={["Challan", "Entry time", "Vehicle", "Material", "Brass", "Site", "Photos", ""]}>
           {rows.slice(0, limit).map((l) => (
             <tr key={l.id}>
               <td className="font-medium whitespace-nowrap">{l.challan_no}</td>
@@ -43,9 +46,9 @@ export function ChallansTab() {
               <td><MaterialTag>{l.material}</MaterialTag></td>
               <td className="tabular-nums">{n1(l.brass)}</td>
               <td className="min-w-40">{sites.data?.find((s) => s.id === l.site_id)?.name}</td>
+              <td><ProofCount load={l} /></td>
               <td><span className="flex justify-end">
-                {l.snapshot_path && <a href={`/api/files?path=${encodeURIComponent(l.snapshot_path)}`} target="_blank" rel="noreferrer" aria-label={`View snapshot for ${l.challan_no}`} className={btnClass("quiet", true)}><ImageIcon size={17} /></a>}
-                <a href={`/api/loads/${l.id}/challan`} target="_blank" rel="noreferrer" aria-label={`View ${l.challan_no}`} className={btnClass("quiet", true)}><Eye size={17} /></a>
+                <Button small kind="quiet" onClick={() => setViewing(l)} aria-label={`View ${l.challan_no}`}><Eye size={17} /></Button>
                 <a href={`/api/loads/${l.id}/challan?download`} aria-label={`Download ${l.challan_no}`} className={btnClass("quiet", true)}><Download size={17} /></a>
               </span></td>
             </tr>
@@ -53,6 +56,7 @@ export function ChallansTab() {
         </Table>
       )}
       {rows && rows.length > limit && <div className="mt-4 text-center"><Button onClick={() => setLimit(limit + PAGE)}>Show older challans</Button></div>}
+      {viewing && <ChallanViewer load={viewing} site={sites.data?.find((s) => s.id === viewing.site_id)?.name} onClose={() => { setViewing(null); void reload(); }} />}
     </Card>
   );
 }

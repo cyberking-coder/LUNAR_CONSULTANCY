@@ -60,14 +60,22 @@ export async function POST(request: Request) {
 
     let snapshots = 0;
     while (b.includeSnapshots === true) {
-      const { data, error } = await db.from("material_loads").select("id, snapshot_path").eq("company_id", p.company_id).not("snapshot_path", "is", null).lt("entry_at", cutoff).limit(100);
+      const { data, error } = await db.from("material_loads").select("id, snapshot_path, entry_snapshot_url, dump_snapshot_url").eq("company_id", p.company_id).or("snapshot_path.not.is.null,entry_snapshot_url.not.is.null,dump_snapshot_url.not.is.null").lt("entry_at", cutoff).limit(100);
       if (error) throw new Error(error.message);
       if (!data.length) break;
-      const rm = await db.storage.from(BUCKET).remove(data.map((r) => r.snapshot_path as string));
+      const files = [...new Set(data.flatMap((r) => [r.snapshot_path, r.entry_snapshot_url, r.dump_snapshot_url]).filter(Boolean))] as string[];
+      const rm = await db.storage.from(BUCKET).remove(files);
       if (rm.error) throw new Error(rm.error.message);
-      const up = await db.from("material_loads").update({ snapshot_path: null }).in("id", data.map((r) => r.id));
+      const up = await db.from("material_loads").update({ snapshot_path: null, entry_snapshot_url: null, dump_snapshot_url: null }).in("id", data.map((r) => r.id));
       if (up.error) throw new Error(up.error.message);
-      snapshots += data.length;
+      snapshots += files.length;
+    }
+    if (b.includeSnapshots === true) {
+      // Photos of trucks that were ignored. Added trucks' photos belong to their load.
+      const { data } = await db.from("unregistered_scans").select("id, entry_snapshot_url, dump_snapshot_url").eq("company_id", p.company_id).eq("status", "ignored").lt("scanned_at", cutoff).limit(1000);
+      const files = (data ?? []).flatMap((u) => [u.entry_snapshot_url, u.dump_snapshot_url]).filter(Boolean) as string[];
+      for (let i = 0; i < files.length; i += 100) await db.storage.from(BUCKET).remove(files.slice(i, i + 100));
+      if (data?.length) await db.from("unregistered_scans").delete().in("id", data.map((u) => u.id));
     }
     const freed = (rows ? stats.bytes : 0) + (snapshots ? stats.snapshot_bytes : 0) - archiveBytes;
     return NextResponse.json({ ok: true, rows, snapshots, freedBytes: Math.max(0, freed), archivePath });

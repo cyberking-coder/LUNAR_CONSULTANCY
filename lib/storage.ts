@@ -44,12 +44,12 @@ export async function generateChallan(db: Db, company: number, loadId: string): 
   if (!load) return null;
   const { data: site } = await db.from("sites").select("*, clients(*)").eq("id", load.site_id).single<Site & { clients: Client | null }>();
   if (!site) throw new Error("Site not found");
-  const [issuer, snap, vehicle] = await Promise.all([
-    getIssuer(db, company), readPicture(db, load.snapshot_path),
+  const [issuer, entry, dump, vehicle] = await Promise.all([
+    getIssuer(db, company), readPicture(db, load.entry_snapshot_url ?? load.snapshot_path), readPicture(db, load.dump_snapshot_url),
     load.vehicle_id ? db.from("vehicles").select("capacity_brass").eq("id", load.vehicle_id).maybeSingle() : null,
   ]);
   const path = filePath(company, "challans", `${load.challan_no}.pdf`);
-  await saveFile(db, company, "challan", path, `${load.challan_no} · ${load.plate} · ${load.material}`, challanPdf(issuer, load, vehicle?.data?.capacity_brass ?? load.brass, site, site.clients, snap));
+  await saveFile(db, company, "challan", path, `${load.challan_no} · ${load.plate} · ${load.material}`, challanPdf(issuer, load, vehicle?.data?.capacity_brass ?? load.brass, site, site.clients, entry, dump));
   const up = await db.from("material_loads").update({ challan_path: path }).eq("id", loadId);
   if (up.error) throw new Error(up.error.message);
   return path;

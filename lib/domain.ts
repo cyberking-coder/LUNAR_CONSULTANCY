@@ -92,10 +92,18 @@ export function haversineKm(a: LatLng, b: LatLng): number {
   const h = Math.sin(((b[0] - a[0]) * r) / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(((b[1] - a[1]) * r) / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(h));
 }
-export function siteRoute(s: Site): LatLng[] | null {
-  if (s.route && s.route.length > 1) return s.route;
-  if (s.lat == null || s.lng == null || s.crusher_lat == null || s.crusher_lng == null) return null;
-  return [[s.crusher_lat, s.crusher_lng], [s.lat, s.lng]];
+/** Where a point is along a route: how far off it, and how much of it is left, in km. */
+export function alongRoute(route: LatLng[], p: LatLng): { offKm: number; leftKm: number; totalKm: number } {
+  const kx = 111.32 * Math.cos((p[0] * Math.PI) / 180), ky = 111.32;
+  let offKm = Infinity, at = 0, done = 0;
+  for (let i = 1; i < route.length; i++) {
+    const ax = (route[i - 1][1] - p[1]) * kx, ay = (route[i - 1][0] - p[0]) * ky, dx = (route[i][1] - route[i - 1][1]) * kx, dy = (route[i][0] - route[i - 1][0]) * ky;
+    const len2 = dx * dx + dy * dy, f = len2 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / len2)) : 0, len = Math.sqrt(len2);
+    const off = Math.hypot(ax + f * dx, ay + f * dy);
+    if (off < offKm) { offKm = off; at = done + f * len; }
+    done += len;
+  }
+  return { offKm, leftKm: done - at, totalKm: done };
 }
 /** Position at fraction t (0..1) along a polyline. */
 export function pointAlong(route: LatLng[], t: number): LatLng {

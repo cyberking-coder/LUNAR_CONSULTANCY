@@ -1,146 +1,184 @@
 "use client";
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { Hand, Pause, Play, RotateCcw } from "lucide-react";
-import { bearing, haversineKm, pointAlong, siteRoute, thresholds } from "@/lib/domain";
-import { fmtTime, n1, shortDuration } from "@/lib/format";
+import { Hand, Pause, Play } from "lucide-react";
+import { alongRoute, bearing, haversineKm, pointAlong, thresholds } from "@/lib/domain";
+import { fmtClock, n1, shortDuration } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
-import type { LatLng, Site, Vehicle, VehicleStatus } from "@/lib/types";
+import type { Crusher, LatLng, Site, Vehicle, VehicleStatus } from "@/lib/types";
 import { q, useData, useNow } from "./hooks";
 import { useIsDemo } from "./providers";
-import { useRoad } from "./use-road";
-import { Badge, Banner, Button, Card, Empty, Field, Plate, Select, Waiting } from "./ui";
+import { useRoad, type Road } from "./use-road";
+import { Banner, Button, Empty, Field, Select, Waiting } from "./ui";
 
-const RouteMap = dynamic(() => import("./route-map"), { ssr: false, loading: () => <div className="h-96 animate-pulse rounded-sm bg-line sm:h-[30rem]" /> });
+const RouteMap = dynamic(() => import("./route-map"), { ssr: false, loading: () => <div className="h-[62dvh] min-h-80 animate-pulse rounded-sm bg-line" /> });
 
-const TIME_LAPSE = 30; // simulator runs 30x faster than real time
-const QUEUE_SECONDS = 360; // simulated wait at the crusher
+const TIME_LAPSE = 30; // the demo truck runs 30x faster than real time
 const AVG_KMPH = 38;
 const OFFLINE_MS = 5 * 60_000;
+const TRIP_MS = 12 * 3_600_000; // a crusher left longer ago is not where this trip started
+const AT_SITE_KM = 0.4;
+const OFF_ROUTE_KM = 0.6;
 
-type Sim = { playing: boolean; km: number; queue: number; haltedAt: number | null; speed: number; outAt: number | null };
-const START: Sim = { playing: false, km: 0, queue: 0, haltedAt: null, speed: 0, outAt: null };
+const at = (p: { lat: number | null; lng: number | null } | undefined): LatLng | null => (p?.lat != null && p.lng != null ? [p.lat, p.lng] : null);
+const crusherLabel = (name: string) => (/crusher|quarry/i.test(name) ? name : `${name} Crusher`);
+
+type Origin = { name: string; pos: LatLng; leftAt: number | null };
+/** Everything the screen shows, whether it comes from a phone or from the demo truck. */
+type Trip = { pos: LatLng | null; speed: number | null; origin: Origin | null; queueing: number | null; halted: boolean; online: boolean; heading: number | null };
 
 export function TrackingTab({ vehicles }: { vehicles: Vehicle[] }) {
   const demo = useIsDemo();
-  const { data: sites, error, reload } = useData("tracking-sites", async () => (await q<Site[]>(db().from("sites").select("*").eq("status", "Active").order("created_at"))).filter((s) => siteRoute(s)), 30_000);
-  const live = useData("tracking", () => q<VehicleStatus[]>(db().from("vehicle_status").select("*")), 1500);
+  const now = useNow();
+  const { data: places, error, reload } = useData("tracking-places", async () => {
+    const [sites, crushers] = await Promise.all([
+      q<Site[]>(db().from("sites").select("*").eq("status", "Active").order("created_at")), q<Crusher[]>(db().from("crushers").select("*").order("name")),
+    ]);
+    return { sites: sites.filter((s) => at(s)), crushers };
+  }, 30_000);
+  const live = useData("tracking", () => q<VehicleStatus[]>(db().from("vehicle_status").select("*")), 2000);
   const [vehicleId, setVehicleId] = useState("");
-  const [siteId, setSiteId] = useState("");
-  const [choice, setMode] = useState<"sim" | "live" | null>(null);
-  const now = useNow(5000);
-  if (!sites || !live.data) return <Waiting error={error ?? live.error} retry={reload} />;
-  const data = { sites, status: live.data };
-  // Until something is chosen, follow a truck whose phone is sending, if there is one.
-  const sending = data.status.filter((s) => now - Date.parse(s.updated_at) < 6 * OFFLINE_MS).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
-  const vehicle = vehicles.find((v) => v.id === (vehicleId || sending[0]?.vehicle_id)) ?? vehicles[0];
-  const site = data.sites.find((s) => s.id === siteId) ?? data.sites[0];
+  const [siteId, setSiteId] = useState<Record<string, string>>({});
+  // Until a truck is chosen, follow one whose phone is sending.
+  const sending = (live.data ?? []).filter((s) => now - Date.parse(s.updated_at) < OFFLINE_MS).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  const [first, setFirst] = useState("");
+  if (live.data && !first) setFirst(sending[0]?.vehicle_id ?? vehicles[0]?.id ?? "none");
+  const vehicle = vehicles.find((v) => v.id === (vehicleId || first)) ?? vehicles[0];
+  // A truck usually goes back to the site it delivered to last.
+  const last = useData(`last-site-${vehicle?.id}`, async () => (vehicle ? (await q<{ site_id: string }[]>(db().from("material_loads").select("site_id").eq("vehicle_id", vehicle.id).order("entry_at", { ascending: false }).limit(1)))[0]?.site_id ?? "" : ""));
   if (!vehicle) return <Empty>Add a vehicle first, then track it here.</Empty>;
-  if (!site) return <Empty>No active site has map coordinates. Edit a site and fill in its crusher and site coordinates.</Empty>;
-  const mode = choice ?? (sending.some((s) => s.vehicle_id === vehicle.id) || !demo ? "live" : "sim");
+  if (!places || !live.data || last.data === undefined) return <Waiting error={error ?? live.error ?? last.error} retry={reload} />;
+  const site = places.sites.find((s) => s.id === (siteId[vehicle.id] ?? last.data)) ?? places.sites[0];
+  const status = live.data.find((s) => s.vehicle_id === vehicle.id);
+  const { haltMs } = thresholds(demo);
+  const halts = sending.filter((s) => s.halted_since && now - Date.parse(s.halted_since) >= haltMs);
+  const props = { vehicle, site, crushers: places.crushers, now };
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Vehicle"><Select value={vehicle.id} onChange={(e) => setVehicleId(e.target.value)} options={vehicles.map((v) => ({ value: v.id, label: v.plate }))} /></Field>
-        <Field label="Destination"><Select value={site.id} onChange={(e) => setSiteId(e.target.value)} options={data.sites.map((s) => ({ value: s.id, label: s.name }))} /></Field>
-        <Field label="Position from"><Select value={mode} onChange={(e) => setMode(e.target.value as "sim" | "live")} options={[{ value: "sim", label: "Route simulator" }, { value: "live", label: "Live phone GPS" }]} /></Field>
+    <div className="space-y-3">
+      {halts.map((s) => <Banner key={s.vehicle_id} tone="critical"><b>Halt Alert.</b> {vehicles.find((v) => v.id === s.vehicle_id)?.plate ?? "A truck"} has been stopped for {shortDuration((now - Date.parse(s.halted_since!)) / 1000)}{s.queue_started_at && s.crusher_name ? `, at ${crusherLabel(s.crusher_name)}` : ""}.</Banner>)}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Truck"><Select value={vehicle.id} onChange={(e) => setVehicleId(e.target.value)} options={vehicles.map((v) => ({ value: v.id, label: v.plate }))} className="font-mono font-semibold" /></Field>
+        <Field label="Going to" hint={site ? undefined : "Add a location to an active site to see distance and time."}><Select value={site?.id ?? ""} disabled={!site} onChange={(e) => setSiteId({ ...siteId, [vehicle.id]: e.target.value })} options={site ? places.sites.map((s) => ({ value: s.id, label: s.name })) : ["No site with a location"]} /></Field>
       </div>
-      <Tracker key={`${vehicle.id}-${site.id}`} vehicle={vehicle} site={site} mode={mode} status={data.status} vehicles={vehicles} />
+      {demo && site && !sending.some((s) => s.vehicle_id === vehicle.id)
+        ? <DemoTruck key={`${vehicle.id}-${site.id}`} {...props} site={site} />
+        : <LiveTruck key={vehicle.id} {...props} status={status} />}
     </div>
   );
 }
 
-function Tracker({ vehicle, site, mode, status, vehicles }: { vehicle: Vehicle; site: Site; mode: "sim" | "live"; status: VehicleStatus[]; vehicles: Vehicle[] }) {
-  const demo = useIsDemo();
-  const now = useNow();
-  const { haltMs } = thresholds(demo);
-  const drawn = siteRoute(site)!;
-  const road = useRoad(drawn[0], drawn[drawn.length - 1]);
-  const real = !!road && road !== "failed";
-  const route = real ? road.route : drawn;
-  const lineKm = route.slice(1).reduce((a, p, i) => a + haversineKm(route[i], p), 0);
-  const totalKm = (real ? road.km : site.distance_km) || lineKm * 1.3 || 1;
-  const [sim, setSim] = useState<Sim>(START);
+type Props = { vehicle: Vehicle; site: Site | undefined; crushers: Crusher[]; now: number };
 
-  const arrived = sim.km >= totalKm;
-  const moving = sim.playing && !arrived && mode === "sim";
+function LiveTruck({ status: s, ...props }: Props & { status: VehicleStatus | undefined }) {
+  const { now } = props;
+  const online = !!s && now - Date.parse(s.updated_at) < OFFLINE_MS;
+  const leftAt = s?.crusher_out_at ? Date.parse(s.crusher_out_at) : null, queueing = s?.queue_started_at ? (now - Date.parse(s.queue_started_at)) / 1000 : null;
+  const crusher = s && at({ lat: s.crusher_lat, lng: s.crusher_lng });
+  const trip: Trip = {
+    pos: s ? [s.lat, s.lng] : null, speed: online ? s.speed_kmh : null, online, heading: null, queueing,
+    origin: crusher && s.crusher_name && (queueing !== null || (leftAt && now - leftAt < TRIP_MS)) ? { name: s.crusher_name, pos: crusher, leftAt: queueing === null ? leftAt : null } : null,
+    halted: online && !!s.halted_since && now - Date.parse(s.halted_since) > 60_000,
+  };
+  return <Screen {...props} trip={trip} note={!s ? "No position yet. Start GPS Tracker on the driver's phone." : online ? "" : `The phone stopped sending at ${fmtClock(s.updated_at)}.`} />;
+}
+
+function Screen({ vehicle, site, crushers, trip, note, road: given, children }: Props & { trip: Trip; note?: string; road?: Road | "failed" | null; children?: React.ReactNode }) {
+  const { pos, origin } = trip, end = at(site);
+  // The road from the crusher. A truck that is on another road (or has no crusher) gets its own road from where it is.
+  const found = useRoad(given === undefined ? origin?.pos ?? null : null, end);
+  const main = given === undefined ? found : given;
+  const [anchor, setAnchor] = useState<LatLng | null>(null);
+  const own = useRoad(anchor, end);
+  const straight = (a: LatLng): Road => ({ route: [a, end!], km: haversineKm(a, end!) * 1.3 });
+  const mainRoad = main === "failed" && origin && end ? straight(origin.pos) : main === "failed" ? null : main;
+  const ownRoad = own === "failed" && anchor && end ? straight(anchor) : own === "failed" ? null : own;
+  const waitMain = !!origin && !!end && !main;
+  const onMain = !!pos && !!mainRoad && (main === "failed" || alongRoute(mainRoad.route, pos).offKm < OFF_ROUTE_KM);
+  const needOwn = !!pos && !!end && !waitMain && !onMain;
+  const offOwn = !!pos && !!anchor && haversineKm(pos, anchor) > OFF_ROUTE_KM && !!ownRoad && own !== "failed" && alongRoute(ownRoad.route, pos).offKm > OFF_ROUTE_KM;
+  if (needOwn && (!anchor || offOwn)) setAnchor(pos);
+
+  const active = onMain ? mainRoad : needOwn ? ownRoad : mainRoad;
+  const leg = active && pos ? alongRoute(active.route, pos) : null;
+  const leftKm = active && leg && leg.totalKm > 0 ? (leg.leftKm / leg.totalKm) * active.km : null;
+  const reached = !!pos && !!end && haversineKm(pos, end) < AT_SITE_KM;
+  const totalKm = origin ? mainRoad?.km ?? null : null, fuelKm = totalKm ?? leftKm;
+  const atCrusher = trip.queueing !== null && !!origin;
+  const state = !pos ? "No GPS yet" : !trip.online ? "Offline" : atCrusher ? `At ${crusherLabel(origin.name)}` : reached ? "Reached Site" : trip.halted ? "Halted" : "On Road";
+
+  const values: [string, string, string?][] = [
+    ["Status", state, atCrusher ? `${shortDuration(trip.queueing!)} in queue` : undefined],
+    ["Speed", trip.speed === null ? "–" : `${Math.round(trip.speed)} km/h`],
+    ["Left Crusher At", !atCrusher && origin?.leftAt ? fmtClock(origin.leftAt) : "–"],
+    ["Distance", totalKm === null ? "–" : `${n1(totalKm)} km`, totalKm === null ? undefined : "crusher to site"],
+    ["Time to Site", reached ? "Reached" : leftKm === null || !trip.online ? "–" : shortDuration((leftKm / AVG_KMPH) * 3600)],
+    ["Fuel Required", fuelKm === null ? "–" : `${n1(fuelKm / vehicle.mileage_kmpl)} L`],
+  ];
+  const tone = state === "Halted" ? "text-crit" : state === "On Road" || state === "Reached Site" ? "text-ok" : atCrusher ? "text-warn" : "text-muted";
+  const approximate = active && ((onMain && main === "failed") || (!onMain && own === "failed"));
+  const log = !atCrusher && origin?.leftAt ? `Left ${crusherLabel(origin.name)} at ${fmtClock(origin.leftAt)}.` : "";
+  return (
+    <section aria-label={`Live tracking of ${vehicle.plate}`}>
+      <dl className="mb-2 grid grid-cols-2 gap-px overflow-hidden rounded-sm border border-line bg-line sm:grid-cols-3 lg:grid-cols-[1.5fr_repeat(5,1fr)]">
+        {values.map(([label, value, small], i) => (
+          <div key={label} className="min-w-0 bg-card px-3 py-2"><dt className="truncate text-xs text-muted">{label}</dt>
+            <dd className={`truncate text-lg leading-snug font-semibold tabular-nums ${i ? "font-mono" : tone}`} title={value}>{value}</dd>{small && <dd className="truncate text-xs text-muted">{small}</dd>}</div>
+        ))}
+      </dl>
+      <RouteMap route={active?.route ?? null} real={!approximate} crusher={origin ? { name: crusherLabel(origin.name), pos: origin.pos } : null} site={site && end ? { name: site.name, pos: end } : null}
+        crushers={crushers} truck={pos} heading={trip.heading} halted={trip.halted} label={vehicle.plate} />
+      {(log || note || approximate || children) && <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted"><p className="mr-auto">{[log, note, approximate && "The road couldn't be loaded, so the dashed line is approximate."].filter(Boolean).join(" ")}</p>{children}</div>}
+    </section>
+  );
+}
+
+// ------------------------------------------------------ demo workspace only
+type Sim = { playing: boolean; km: number; queue: number; haltedAt: number | null; speed: number; outAt: number | null };
+const START: Sim = { playing: true, km: 0, queue: 0, haltedAt: null, speed: 0, outAt: null };
+const QUEUE_SECONDS = 180;
+
+/** Live Demo has no driver's phone, so a sample truck drives the real road from the nearest crusher. */
+function DemoTruck(props: Props & { site: Site }) {
+  const { site, crushers, now, vehicle } = props;
+  const { haltMs } = thresholds(true);
+  const end = at(site)!;
+  const start = at({ lat: site.crusher_lat, lng: site.crusher_lng });
+  const from = [...crushers].sort((a, b) => haversineKm([a.lat, a.lng], start ?? end) - haversineKm([b.lat, b.lng], start ?? end))[0];
+  const origin: LatLng = from ? [from.lat, from.lng] : start ?? [end[0] - 0.06, end[1] + 0.05];
+  const road = useRoad(origin, end);
+  const route = road && road !== "failed" ? road.route : site.route && site.route.length > 1 ? site.route : [origin, end];
+  const totalKm = road && road !== "failed" ? road.km : alongRoute(route, end).totalKm * 1.15;
+  const [sim, setSim] = useState<Sim>(START);
+  const arrived = sim.km >= totalKm, moving = sim.playing && !arrived;
   useEffect(() => {
     if (!moving) return;
     let last = Date.now();
     const t = setInterval(() => {
-      const n = Date.now();
-      const dt = ((n - last) / 1000) * TIME_LAPSE;
+      const n = Date.now(), dt = ((n - last) / 1000) * TIME_LAPSE;
       last = n;
       setSim((s) => {
         if (s.haltedAt) return s;
         if (s.queue < QUEUE_SECONDS) return { ...s, queue: Math.min(QUEUE_SECONDS, s.queue + dt) };
-        const speed = AVG_KMPH + 8 * Math.sin(s.km * 1.7);
-        const km = Math.min(totalKm, s.km + (speed * dt) / 3600);
+        const speed = AVG_KMPH + 8 * Math.sin(s.km * 1.7), km = Math.min(totalKm, s.km + (speed * dt) / 3600);
         return { ...s, km, speed: km >= totalKm ? 0 : speed, outAt: s.outAt ?? n };
       });
     }, 200);
     return () => clearInterval(t);
   }, [moving, totalKm]);
-
-  const play = () => setSim((s) => (s.km >= totalKm ? { ...START, playing: true } : { ...s, playing: true, haltedAt: null }));
-  const pause = () => setSim((s) => ({ ...s, playing: false }));
+  const done = sim.km / totalKm, queueing = sim.queue < QUEUE_SECONDS;
+  const trip: Trip = {
+    pos: pointAlong(route, done), online: true, halted: !!sim.haltedAt, speed: moving && !sim.haltedAt && !queueing ? sim.speed : 0, queueing: queueing ? sim.queue : null,
+    heading: bearing(pointAlong(route, Math.max(0, done - 0.004)), pointAlong(route, Math.min(1, done + 0.004))),
+    origin: { name: from?.name ?? site.crusher_name, pos: origin, leftAt: sim.outAt },
+  };
   const halt = () => setSim((s) => (s.haltedAt ? { ...s, haltedAt: null } : { ...s, haltedAt: Date.now(), speed: 0, playing: true, queue: QUEUE_SECONDS, outAt: s.outAt ?? Date.now() }));
-
-  // ---- one set of numbers for both sources
-  const live = status.find((s) => s.vehicle_id === vehicle.id);
-  const online = !!live && now - Date.parse(live.updated_at) < OFFLINE_MS;
-  const isSim = mode === "sim";
-  const end = route[route.length - 1];
-  const roadFactor = lineKm > 0 ? totalKm / lineKm : 1;
-  const position: LatLng | null = isSim ? pointAlong(route, sim.km / totalKm) : live ? [live.lat, live.lng] : null;
-  const done = sim.km / totalKm;
-  const heading = isSim ? bearing(pointAlong(route, Math.max(0, done - 0.004)), pointAlong(route, Math.min(1, done + 0.004))) : null;
-  const leftKm = isSim ? totalKm - sim.km : live ? haversineKm([live.lat, live.lng], end) * Math.max(1, roadFactor) : null;
-  const speed = isSim ? (moving && !sim.haltedAt ? sim.speed : 0) : online ? live!.speed_kmh : null;
-  const etaMin = leftKm === null ? null : (leftKm / AVG_KMPH) * 60;
-  const haltedSince = isSim ? sim.haltedAt : online && live!.halted_since ? Date.parse(live!.halted_since) : null;
-  const queue = isSim ? sim.queue : live?.queue_started_at && online ? (now - Date.parse(live.queue_started_at)) / 1000 : live?.queue_seconds ?? null;
-  const outAt = isSim ? sim.outAt : live?.crusher_out_at ? Date.parse(live.crusher_out_at) : null;
-  const fuelLevel = Math.max(0, vehicle.fuel_level_pct - (isSim ? (sim.km / vehicle.mileage_kmpl / vehicle.tank_litres) * 100 : 0));
-  const state = isSim ? (arrived ? "Arrived" : sim.haltedAt ? "Halted" : !sim.playing ? (sim.km || sim.queue ? "Paused" : "Ready") : sim.queue < QUEUE_SECONDS ? "In crusher queue" : "On the way")
-    : !live ? "No GPS yet" : !online ? "Offline" : live.queue_started_at ? "At crusher" : haltedSince ? "Halted" : "On the way";
-
-  // ---- halt alerts: the simulated truck plus every truck reporting live
-  const alerts = status.filter((s) => s.halted_since && now - Date.parse(s.updated_at) < OFFLINE_MS && now - Date.parse(s.halted_since) >= haltMs)
-    .map((s) => ({ plate: vehicles.find((v) => v.id === s.vehicle_id)?.plate ?? "Unknown vehicle", secs: (now - Date.parse(s.halted_since!)) / 1000, where: s.queue_started_at ? "at the crusher" : "on the road", sim: false }));
-  if (isSim && sim.haltedAt && now - sim.haltedAt >= haltMs) alerts.unshift({ plate: vehicle.plate, secs: (now - sim.haltedAt) / 1000, where: `${n1(leftKm ?? 0)} km from site`, sim: true });
-
-  const kpis: [string, string, string?][] = [
-    ["Distance left", leftKm === null ? "–" : `${n1(leftKm)} km`, `of ${n1(totalKm)} km`],
-    ["Est. fuel", `${n1(totalKm / vehicle.mileage_kmpl)} L`, "one way"],
-    ["ETA", isSim && arrived ? "Arrived" : etaMin === null ? "–" : shortDuration(etaMin * 60)],
-    ["Speed", speed === null ? "–" : `${Math.round(speed)} km/h`],
-    ["Fuel level", `${n1(fuelLevel)}%`, `${n1((fuelLevel / 100) * vehicle.tank_litres)} L, estimate`],
-    ["Crusher queue", queue === null ? "–" : shortDuration(queue)],
-  ];
-
   return (
     <>
-      {alerts.map((a) => <Banner key={a.plate + a.sim} tone="critical" action={a.sim && <Button small onClick={halt}>Resume truck</Button>}><b>Halt Alert.</b> {a.plate} has been stopped for {shortDuration(a.secs)}, {a.where}. The limit is {shortDuration(haltMs / 1000)}.{a.sim && " (Simulated)"}</Banner>)}
-      <Card title="Crusher to site" action={<span className="flex flex-wrap items-center gap-2"><Plate>{vehicle.plate}</Plate><Badge tone={state === "Halted" ? "critical" : state === "On the way" || state === "Arrived" ? "ok" : "unknown"}>{state}</Badge></span>}>
-        {isSim && <div className="mb-3 flex flex-wrap gap-2">
-            <Button kind="primary" onClick={sim.playing && !arrived ? pause : play}>{sim.playing && !arrived ? <><Pause size={18} /> Pause</> : <><Play size={18} /> {arrived ? "Play again" : "Play route"}</>}</Button>
-            <Button onClick={halt} disabled={arrived}><Hand size={18} /> {sim.haltedAt ? "Resume truck" : "Trigger halt"}</Button>
-            <Button onClick={() => setSim(START)}><RotateCcw size={18} /> Restart</Button>
-        </div>}
-        <Telemetry items={kpis} />
-        <RouteMap route={route} real={real} crusher={site.crusher_name} site={site.name} truck={position} heading={heading} halted={!!haltedSince} label={vehicle.plate} />
-        <p className="mt-2 text-sm text-muted">{isSim ? `Simulated trip at ${TIME_LAPSE}× speed.` : !live ? "No position received yet. Start GPS Tracker on the driver's phone." : `Last position ${fmtTime(live.updated_at)}.${online ? "" : " The phone has stopped sending."}`} {road === "failed" && "Couldn't load the real road, so the dashed line is approximate. "}{outAt && `Out from crusher at ${fmtTime(outAt)}. `}Mileage {n1(vehicle.mileage_kmpl)} km/L.</p>
-      </Card>
+      {sim.haltedAt && now - sim.haltedAt >= haltMs && <Banner tone="critical" action={<Button small onClick={halt}>Resume truck</Button>}><b>Halt Alert.</b> {vehicle.plate} has been stopped for {shortDuration((now - sim.haltedAt) / 1000)}. In the demo this shows after 10 seconds, normally after 10 minutes.</Banner>}
+      <Screen {...props} trip={trip} road={{ route, km: totalKm }} note={`Sample trip at ${TIME_LAPSE}× speed.`}>
+        <Button small onClick={() => setSim((s) => (arrived ? START : { ...s, playing: !s.playing, haltedAt: null }))}>{moving ? <><Pause size={16} /> Pause</> : <><Play size={16} /> {arrived ? "Play again" : "Play"}</>}</Button>
+        <Button small onClick={halt} disabled={arrived}><Hand size={16} /> {sim.haltedAt ? "Resume truck" : "Stop truck"}</Button>
+      </Screen>
     </>
   );
 }
-
-/** One compact strip of numbers directly above the map. */
-const Telemetry = ({ items }: { items: [string, string, string?][] }) => (
-  <dl className="mb-2 grid grid-cols-3 gap-px overflow-hidden rounded-sm border border-line bg-line lg:grid-cols-6">
-    {items.map(([label, value, note]) => (
-      <div key={label} className="min-w-0 bg-sunk px-2.5 py-2"><dt className="truncate text-xs text-muted">{label}</dt><dd className="font-mono text-base font-semibold tabular-nums sm:text-lg">{value}</dd>{note && <dd className="truncate text-xs text-muted">{note}</dd>}</div>
-    ))}
-  </dl>
-);

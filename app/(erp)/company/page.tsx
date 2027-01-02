@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ImageUp, Trash2 } from "lucide-react";
+import { CrusherAreas } from "@/components/crusher-areas";
 import { api, q, useData } from "@/components/hooks";
 import { useProfile, useToast } from "@/components/providers";
 import { Button, Card, Field, Form, Input, NumberInput, PageShell, Waiting } from "@/components/ui";
@@ -32,7 +33,7 @@ export default function CompanyPage() {
   const { data, error, reload } = useData("company", () => q<Company>(db().from("company_settings").select("*").eq("id", me.company_id!).single()));
   return (
     <PageShell title={setup ? "Set up your company" : "Company Profile"} sub={setup ? "These details print on every challan, invoice and report. You can change them later from the account menu." : "Printed on every challan, invoice and report."}>
-      {data ? <Profile key={data.updated_at} c={data} setup={setup} reload={reload} /> : <Waiting error={error} retry={reload} />}
+      {data ? <div className="space-y-4"><Profile key={data.updated_at} c={data} setup={setup} reload={reload} />{!setup && <CrusherAreas />}</div> : <Waiting error={error} retry={reload} />}
     </PageShell>
   );
 }

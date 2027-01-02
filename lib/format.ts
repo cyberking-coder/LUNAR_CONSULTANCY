@@ -5,6 +5,7 @@ const money2 = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximu
 const date = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, day: "numeric", month: "short", year: "numeric" });
 const dateTime = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const time = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, hour: "numeric", minute: "2-digit", second: "2-digit" });
+const clock = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 const month = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, month: "long", year: "numeric" });
 
 export const n1 = (v: number) => num.format(v);
@@ -34,6 +35,7 @@ export function amountInWords(v: number): string {
 export const fmtDate = (v: string | number) => date.format(new Date(v));
 export const fmtDateTime = (v: string | number) => dateTime.format(new Date(v));
 export const fmtTime = (v: string | number) => time.format(new Date(v));
+export const fmtClock = (v: string | number) => clock.format(new Date(v));
 /** "2026-12" -> "December 2026" */
 export const fmtMonth = (ym: string) => month.format(new Date(`${ym}-15T00:00:00Z`));
 export const thisMonth = () => todayIst().slice(0, 7);

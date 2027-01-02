@@ -4,6 +4,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
 
 const DEVICE_ROUTES = new Set(["/api/anpr/scan", "/api/anpr/material", "/api/excavator/state", "/api/bridge", "/api/tracking/ping"]);
+/** Dump photo of one load: /api/material-logs/<id>/dump-proof */
+const DEVICE_PHOTO = /^\/api\/material-logs\/[^/]+\/dump-proof$/;
 /** Open to visitors: both create a login of their own. */
 const PUBLIC_ROUTES = new Set(["/api/signup", "/api/demo"]);
 
@@ -11,7 +13,7 @@ export async function proxy(request: NextRequest) {
   if (!isConfigured) return NextResponse.next(); // the layout shows the setup screen
   const { pathname } = request.nextUrl;
   // Devices: these routes check the x-api-key themselves.
-  if (request.headers.has("x-api-key") && DEVICE_ROUTES.has(pathname)) return NextResponse.next();
+  if (request.headers.has("x-api-key") && (DEVICE_ROUTES.has(pathname) || DEVICE_PHOTO.test(pathname))) return NextResponse.next();
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {

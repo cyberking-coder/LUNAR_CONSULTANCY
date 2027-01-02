@@ -8,12 +8,13 @@ const read = (): Record<string, Road> => { try { return JSON.parse(localStorage.
 
 /**
  * Real road between two points from the free OSRM server, kept in this browser so it also works offline later.
- * Only the coordinates are sent. null while loading, "failed" when there is no connection.
+ * Only the coordinates are sent. null while loading or while a point is missing, "failed" when there is no connection.
  */
-export function useRoad(from: LatLng, to: LatLng): Road | "failed" | null {
-  const key = [from, to].map(([lat, lng]) => `${lng.toFixed(5)},${lat.toFixed(5)}`).join(";");
+export function useRoad(from: LatLng | null, to: LatLng | null): Road | "failed" | null {
+  const key = from && to ? [from, to].map(([lat, lng]) => `${lng.toFixed(5)},${lat.toFixed(5)}`).join(";") : "";
   const [found, setFound] = useState<{ key: string; road: Road | "failed" } | null>(null);
   useEffect(() => {
+    if (!key) return;
     const abort = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
@@ -35,5 +36,5 @@ export function useRoad(from: LatLng, to: LatLng): Road | "failed" | null {
     void load();
     return () => { abort.abort(); clearTimeout(retry); };
   }, [key]);
-  return found?.key === key ? found.road : null;
+  return key && found?.key === key ? found.road : null;
 }

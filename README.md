@@ -52,7 +52,7 @@ npm run create-user -- LUNAR-01 "Your Name"
 
 ## Background video
 
-Save a royalty-free 1080p MP4 as `public/media/site-bg.mp4`. See [public/media](public/media/README.md). Without it, sign-in and home show a dark gradient.
+Save a royalty-free 1080p MP4 as `public/media/site-bg.mp4`. See [public/media](public/media/README.md). Without it, sign-in and home show an animated quarry.
 
 ## Phones
 
@@ -71,7 +71,14 @@ Each site has one camera, saved once under **Edit site > Site camera**. There ar
 - **In the background:** the [camera bridge](anpr-bridge/README.md) watches every saved camera, with no browser open. It also times excavators.
 - **In the browser:** open **Gate Camera**, choose the site and tap **Start camera**. It uses the site's `http://` stream if there is one, otherwise this device's camera. Trucks are booked while the page is open, or use **Capture & Scan Plate** to check one first. No Python is needed.
 
-Only trucks in Vehicle Details are booked. If the material isn't recognised, the truck's usual material is used and the load is labelled so you can check it.
+Each delivery gets two photos, stamped with date, time (IST) and site, and printed side by side on the challan:
+
+1. **Entry Proof:** the truck with its number plate.
+2. **Dump Proof:** the material, taken by itself when the truck has left. If it is missing the challan says **Pending Capture**; open the challan under **Documents > Auto-Challans** and tap **Add photo**.
+
+**Unknown truck:** a pop-up shows its photo and plate. Correct the plate if it was misread, then tap **Ignore**, or **Add Vehicle** and enter the capacity. The delivery then carries on with the photos already taken.
+
+If the material isn't recognised, the truck's usual material is used and the load is labelled so you can check it.
 
 **Teach it your materials first**, under **Logins & Materials > Material Photos**: at least 5 photos of each material and 5 of the empty gate, from the camera's usual position and in normal light. Recognition compares colour and grain, so similar-looking materials can be confused. Correct a load under its site's gate tab.
 
@@ -86,6 +93,12 @@ On the **Excavator** tab set the size, attachment, operator and hourly rate. Eac
 ## GPS
 
 On the driver's phone open **GPS Tracker**, choose the truck and tap **Start**. The phone is then paired with that truck. A GPS device can send `{"deviceId", "lat", "lng", "speedKmh"}` to `/api/tracking/ping` with the device key, once its ID is saved on the vehicle.
+
+## Crusher areas and live tracking
+
+**Crusher Areas** are optional and shared by all sites. Add them at the bottom of **Company Profile**: type an area, choose a suggestion and drag the pin. Live Fleet Tracking then shows when a truck is at a crusher, when it left, and the distance from there to the site. Without them, it shows the truck's own route to the site.
+
+The address search uses Photon (OpenStreetMap) and needs no key. It receives only the text typed in the box.
 
 ## Monthly bills
 
@@ -109,7 +122,7 @@ git pull
 npm install
 ```
 
-Then run all of `supabase/schema.sql` again in the SQL Editor. Your data is kept.
+Then run all of `supabase/schema.sql` again in the SQL Editor. Your data is kept. If every earlier update is already in, the shorter `supabase/patch.sql` is enough.
 
 ## How the numbers work
 
@@ -133,4 +146,12 @@ curl -X POST http://localhost:3000/api/anpr/scan \
   -d '{"plateNumber":"MH12CT0705","materialType":"Crush Sand","site":"Site A","confidence":0.94}'
 ```
 
-Use the key from **Logins & Materials > Devices**. `site` is the name or code. `materialType`, `confidence` and `snapshotBase64` (JPEG or PNG) are optional. Answers: `201` saved, `400` bad input, `401` wrong key, `409` scanned in the last 60 seconds, `422` unknown vehicle, site or camera, or a camera that belongs to another site.
+Use the key from **Logins & Materials > Devices**. `site` is the name or code. `materialType`, `confidence`, `entrySnapshotBase64` and `dumpSnapshotBase64` (JPEG or PNG) are optional. Answers: `201` saved, `400` bad input, `401` wrong key, `409` scanned in the last 60 seconds, `422` unknown vehicle, site or camera, or a camera that belongs to another site.
+
+The dump photo can follow later. Use the `loadId` from the first answer, or the `scanId` of an unregistered truck:
+
+```bash
+curl -X PATCH http://localhost:3000/api/material-logs/<id>/dump-proof \
+  -H "x-api-key: $ANPR_WEBHOOK_SECRET" -H "content-type: application/json" \
+  -d '{"dumpSnapshotBase64":"..."}'
+```

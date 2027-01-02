@@ -104,7 +104,7 @@ export const Stat = ({ label, value, note }: { label: string; value: React.React
   </div>
 );
 
-export function Modal({ title, open, onClose, children }: { title: string; open: boolean; onClose: () => void; children: React.ReactNode }) {
+export function Modal({ title, open, onClose, children, wide }: { title: string; wide?: boolean; open: boolean; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -112,7 +112,7 @@ export function Modal({ title, open, onClose, children }: { title: string; open:
   }, [open]);
   if (!open) return null;
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={title} className="m-auto max-h-[92dvh] w-[min(38rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-sm border border-line bg-card p-0 text-ink">
+    <dialog ref={ref} onClose={onClose} aria-label={title} className={cx("m-auto max-h-[92dvh] overflow-y-auto overscroll-contain rounded-sm border border-line bg-card p-0 text-ink", wide ? "w-[min(56rem,calc(100vw-1.5rem))]" : "w-[min(38rem,calc(100vw-1.5rem))]")}>
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-card px-5 py-3">
         <h2 className="text-xl">{title}</h2>
         <button type="button" onClick={() => ref.current?.close()} aria-label="Close" className="grid size-11 place-items-center rounded-lg hover:bg-sunk"><X size={20} /></button>

@@ -9,19 +9,24 @@ import type { Load, Site, Vehicle } from "@/lib/types";
 import { api, ApiError, q, useData, useNow } from "./hooks";
 import { useMaterials } from "./materials";
 import { isWatched, MonitorPill } from "./monitor-pill";
+import { ChallanViewer } from "./challan-viewer";
 import { ConfirmScan, type Capture } from "./confirm-scan";
 import { useIsDemo, useToast } from "./providers";
 import { onPhone, useCamera, type CameraSource } from "./use-camera";
-import { Banner, btnClass, Button, Card, Field, Plate, Select, Waiting } from "./ui";
+import { Banner, Button, Card, Field, Plate, Select, Waiting } from "./ui";
 
 const SURE = 0.6; // lowest reading confidence accepted
 const READS = 2; // matching reads needed
 const READ_WINDOW_MS = 10_000;
 const GONE_MS = 20_000; // a truck must be out of sight this long before it can be booked again
 const MATERIAL_FRAMES = 3; // frames that must agree on the material
+// The dump photo is taken once the truck has gone from view and the picture is still again.
+const DUMP_AFTER_MS = 8000, DUMP_GONE_MS = 6000, DUMP_STILL_MS = 2500, DUMP_LIMIT_MS = 5 * 60_000;
 
 type Entry = { id: number; at: number; plate: string; ok: boolean; text: string; loadId?: string };
-type Visit = { site: string; camera?: string; plate: string; confidence: number; since: number; photo: HTMLCanvasElement; votes: Record<string, number>; loadPhoto?: HTMLCanvasElement };
+type Visit = { site: string; camera?: string; plate: string; confidence: number; since: number; photo: HTMLCanvasElement; votes: Record<string, number> };
+/** A delivery waiting for its dump photo. id is the load, or the scan of a truck that isn't registered yet. */
+type Dump = { id: string; plate: string; at: number; seen: number; needMaterial: boolean };
 type Scan = { loadId: string; challanNo: string; plateNumber: string; material: string; brass: number; warnings: string[] };
 let entryId = 1;
 
@@ -47,16 +52,18 @@ const grab = (v: View | null) => {
   c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
   return c;
 };
-/** One evidence photo: the plate, and next to it the material if that was seen in a later frame. */
-function evidence(visit: Visit): string {
-  const a = visit.photo, b = visit.loadPhoto;
-  if (!b) return a.toDataURL("image/jpeg", 0.82);
-  const c = document.createElement("canvas");
-  c.width = a.width + b.width; c.height = Math.max(a.height, b.height);
-  const x = c.getContext("2d")!;
-  x.drawImage(a, 0, 0); x.drawImage(b, a.width, 0);
-  return c.toDataURL("image/jpeg", 0.8);
+const jpeg = (c: HTMLCanvasElement) => c.toDataURL("image/jpeg", 0.85);
+/** A tiny grey copy, to tell a moving picture from a still one. */
+function tiny(shot: HTMLCanvasElement): Uint8Array {
+  const c = document.createElement("canvas"); c.width = 64; c.height = 36;
+  const x = c.getContext("2d", { willReadFrequently: true })!;
+  x.drawImage(shot, 0, 0, 64, 36);
+  const d = x.getImageData(0, 0, 64, 36).data, out = new Uint8Array(64 * 36);
+  for (let i = 0; i < out.length; i++) out[i] = (d[i * 4] + d[i * 4 + 1] * 2 + d[i * 4 + 2]) >> 2;
+  return out;
 }
+/** Share of the picture that changed */
+const changed = (a: Uint8Array, b: Uint8Array) => { let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 18) n++; return n / a.length; };
 
 export function AutoGate({ siteParam }: { siteParam?: string }) {
   const toast = useToast();
@@ -68,6 +75,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
   const [cctvError, setCctvError] = useState("");
   const [capture, setCapture] = useState<Capture | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [viewing, setViewing] = useState<Pick<Load, "id" | "challan_no"> | null>(null);
   const readerRef = useRef<PlateReader | null>(null);
   const paused = useRef(false);
   const { data, error, reload } = useData("auto-gate", async () => {
@@ -100,7 +108,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
     if (!site) return { loads: [], unknown: [] };
     const [loads, unknown] = await Promise.all([
       q<Load[]>(db().from("material_loads").select("*").eq("site_id", site).order("entry_at", { ascending: false }).limit(15)),
-      q<{ id: number; plate: string; scanned_at: string }[]>(db().from("anpr_scans").select("id, plate, scanned_at").eq("site_id", site).eq("result", "unknown_vehicle").gt("scanned_at", new Date(Date.now() - 86_400_000).toISOString()).order("scanned_at", { ascending: false }).limit(5)),
+      q<{ id: string; plate: string; scanned_at: string }[]>(db().from("unregistered_scans").select("id, plate, scanned_at").eq("site_id", site).eq("status", "pending").order("scanned_at", { ascending: false }).limit(5)),
     ]);
     return { loads, unknown };
   }, 4000);
@@ -110,10 +118,28 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
   useEffect(() => { live.current = { site, camera, samples, trained, vehicles: data?.vehicles ?? [], wait, gap }; });
   const add = useCallback((e: Omit<Entry, "id" | "at">) => setLog((l) => [{ ...e, id: entryId++, at: Date.now() }, ...l].slice(0, 30)), []);
 
+  const dumps = useRef<Dump[]>([]);
+  const [waiting, setWaiting] = useState<Dump[]>([]);
+  const expectDump = useCallback((d: Omit<Dump, "at" | "seen">) => { const now = Date.now(); dumps.current = [...dumps.current.filter((x) => x.id !== d.id), { ...d, at: now, seen: now }]; setWaiting(dumps.current); }, []);
+  /** Sends the picture on screen as the dump photo of one delivery. */
+  const sendDump = useCallback(async (d: Dump, shot: HTMLCanvasElement) => {
+    dumps.current = dumps.current.filter((x) => x.id !== d.id); setWaiting(dumps.current);
+    const taken = Date.now(), photo = jpeg(shot), { samples, trained } = live.current;
+    const pile = d.needMaterial && trained ? classify(squares(shot, 0, 0, shot.width, shot.height, shot.width), samples)?.material : undefined;
+    for (let attempt = 1; ; attempt++) {
+      try { await api(`/api/material-logs/${d.id}/dump-proof`, "PATCH", { dumpSnapshotBase64: photo, ageSeconds: (Date.now() - taken) / 1000, materialType: pile }); return; }
+      catch (e) {
+        if (e instanceof ApiError && ["IGNORED", "HAS_PHOTO"].includes(e.code ?? "")) return; // nothing more to do
+        if ((e instanceof ApiError && (e.status ?? 0) < 500) || attempt >= 4) { toast(`${d.plate}: dump photo not saved. ${(e as Error).message}`, "error"); return; }
+        await new Promise((f) => setTimeout(f, 3000 * attempt));
+      }
+    }
+  }, [toast]);
+
   const entries = [
-    ...(recent.data?.loads ?? []).map((l) => ({ key: l.id, at: Date.parse(l.entry_at), plate: l.plate, ok: true, loadId: l.id, text: `${n1(l.brass)} brass · ${l.material}` })),
-    ...(recent.data?.unknown ?? []).map((u) => ({ key: `u${u.id}`, at: Date.parse(u.scanned_at), plate: u.plate, ok: false, loadId: undefined, text: "Not in Vehicle Details, so nothing was booked" })),
-    ...log.filter((e) => !e.ok).map((e) => ({ key: `l${e.id}`, at: e.at, plate: e.plate, ok: false, loadId: undefined, text: e.text })),
+    ...(recent.data?.loads ?? []).map((l) => ({ key: l.id, at: Date.parse(l.entry_at), plate: l.plate, ok: true, loadId: l.id, challan: l.challan_no, text: `${n1(l.brass)} brass · ${l.material}` })),
+    ...(recent.data?.unknown ?? []).map((u) => ({ key: `u${u.id}`, at: Date.parse(u.scanned_at), plate: u.plate, ok: false, loadId: undefined, challan: undefined, text: "Not in Vehicle Details. Add or ignore it in the pop-up" })),
+    ...log.filter((e) => !e.ok).map((e) => ({ key: `l${e.id}`, at: e.at, plate: e.plate, ok: false, loadId: undefined, challan: undefined, text: e.text })),
   ].sort((a, b) => b.at - a.at).slice(0, 15);
 
   const showCctv = source === "cctv" && cctv?.site === site;
@@ -136,7 +162,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
     try {
       const hit = await reader.read(shot);
       const m = trained ? classify(squares(shot, 0, 0, shot.width, shot.height, shot.width), samples) : null;
-      setCapture({ photo: shot.toDataURL("image/jpeg", 0.82), plate: hit?.plate ?? "", confidence: hit?.confidence ?? null, material: m?.material ?? "", bookedAt: hit ? booked.get(hit.plate) : 0 });
+      setCapture({ photo: jpeg(shot), plate: hit?.plate ?? "", confidence: hit?.confidence ?? null, material: m?.material ?? "", bookedAt: hit ? booked.get(hit.plate) : 0 });
     } catch (e) { paused.current = false; toast((e as Error).message, "error"); } finally { setScanning(false); }
   }
 
@@ -149,6 +175,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
     const lastSeen = new Map<string, number>(); // booked or reported plates -> last time in view
     const queue: Visit[] = [];
     let visit: Visit | null = null, sending = false;
+    let lastShot: HTMLCanvasElement | null = null, lastSmall: Uint8Array | null = null, stillSince = Date.now();
     let lock: WakeLockSentinel | undefined;
     const keepAwake = async () => { try { if (!document.hidden) { lock = await navigator.wakeLock?.request("screen"); if (stopped) void lock?.release(); } } catch { /* optional */ } };
     void keepAwake();
@@ -158,14 +185,20 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
       if (Date.now() - booked.get(v.plate) < live.current.gap * 60_000) return; // booked by Capture meanwhile
       const top = Object.entries(v.votes).sort((a, b) => b[1] - a[1])[0];
       const material = top && top[1] >= MATERIAL_FRAMES ? top[0] : undefined;
-      if (!material) v.loadPhoto = undefined;
       for (let attempt = 1; ; attempt++) {
         try {
-          const r = await api<Scan>("/api/anpr/scan", "POST", { plateNumber: v.plate, confidence: Math.min(1, v.confidence), materialType: material, siteId: v.site, cameraId: v.camera, source: "auto-camera", snapshotBase64: evidence(v) });
+          const r = await api<Scan>("/api/anpr/scan", "POST", { plateNumber: v.plate, confidence: Math.min(1, v.confidence), materialType: material, siteId: v.site, cameraId: v.camera, source: "auto-camera", entrySnapshotBase64: jpeg(v.photo), ageSeconds: (Date.now() - v.since) / 1000 });
+          expectDump({ id: r.loadId, plate: r.plateNumber, needMaterial: !material });
           booked.set(v.plate, Date.now()); // only once it is really saved, so a failed save can be tried again
           add({ plate: r.plateNumber, ok: true, loadId: r.loadId, text: `${r.challanNo}: ${n1(r.brass)} brass of ${r.material}${r.warnings.length ? `. ${r.warnings.join(". ")}` : ""}` });
           return;
         } catch (e) {
+          if (e instanceof ApiError && e.code === "UNKNOWN_VEHICLE") {
+            // The pop-up asks what to do. Its dump photo is taken anyway and joins the load if the truck is added.
+            booked.set(v.plate, Date.now());
+            if (e.data.scanId) expectDump({ id: String(e.data.scanId), plate: v.plate, needMaterial: !material });
+            return;
+          }
           // The server refuses a repeat within 60 seconds, so trying again can't book a truck twice.
           const retry = !(e instanceof ApiError) || (e.status ?? 0) >= 500;
           if (!retry || attempt >= 4 || stopped) { add({ plate: v.plate, ok: false, text: (e as Error).message }); return; }
@@ -201,20 +234,32 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
             if (!blocked && visit?.plate !== hit.plate && reads.filter((r) => r.plate === hit.plate).length >= READS) {
               if (visit) finish(); // the next truck is here: book the previous one now
               lastSeen.set(hit.plate, now); reads.length = 0;
-              if (live.current.vehicles.some((x) => x.plate === hit.plate)) visit = { site: live.current.site, camera: live.current.camera, plate: hit.plate, confidence: hit.confidence, since: now, photo: shot, votes: {} };
-              else add({ plate: hit.plate, ok: false, text: "Not in Vehicle Details, so nothing was booked" });
+              const before = lastShot; // the next truck is here: the picture just before it shows what the last one left
+              if (before) for (const d of dumps.current.filter((x) => x.plate !== hit.plate && now - x.at > DUMP_AFTER_MS)) void sendDump(d, before);
+              visit = { site: live.current.site, camera: live.current.camera, plate: hit.plate, confidence: hit.confidence, since: now, photo: shot, votes: {} };
             }
           }
           if (visit) {
             const { samples, trained, wait } = live.current;
             if (trained) {
               const m = classify(squares(shot, 0, 0, shot.width, shot.height, shot.width), samples);
-              if (m) { visit.votes[m.material] = (visit.votes[m.material] ?? 0) + 1; if (shot !== visit.photo) visit.loadPhoto = shot; }
+              if (m) visit.votes[m.material] = (visit.votes[m.material] ?? 0) + 1;
             }
             const best = Math.max(0, ...Object.values(visit.votes));
-            if (!trained || best >= MATERIAL_FRAMES || now - visit.since > wait * 1000) finish();
+            const known = live.current.vehicles.some((x) => x.plate === visit!.plate); // ask about an unknown truck at once
+            if (!known || !trained || best >= MATERIAL_FRAMES || now - visit.since > wait * 1000) finish();
             else setStatus(`${visit.plate} found. Looking at the material`);
           }
+          // Dump photos
+          const small = tiny(shot);
+          if (!lastSmall || changed(small, lastSmall) > 0.012) stillSince = now;
+          lastSmall = small;
+          for (const d of dumps.current) {
+            if (hit?.plate === d.plate) d.seen = now;
+            const settled = now - d.at > DUMP_AFTER_MS && now - d.seen > DUMP_GONE_MS && now - stillSince > DUMP_STILL_MS;
+            if (settled || now - d.at > DUMP_LIMIT_MS) void sendDump(d, shot);
+          }
+          if (!hit) lastShot = shot;
           if (!visit) setStatus(hit ? `${hit.plate} in view` : "Watching for trucks");
         } catch (e) { if (!stopped) setProblem((e as Error).message); await new Promise((f) => setTimeout(f, 2000)); }
         await new Promise((f) => setTimeout(f, 120));
@@ -227,7 +272,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
       reader.close(); readerRef.current = null; setReady(false); setRead(null);
       document.removeEventListener("visibilitychange", keepAwake); void lock?.release();
     };
-  }, [running, add]);
+  }, [running, add, expectDump, sendDump]);
 
   if (!data) return <Waiting error={error} retry={reload} />;
   if (!data.sites.length) return <Banner tone="warning">No active site receives material. Add one under Ongoing Sites first.</Banner>;
@@ -236,7 +281,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
       <h1 className="text-3xl">Gate Camera</h1>
       <Field label="Site"><Select value={site} onChange={(e) => { halt(); setSiteId(e.target.value); localStorage.setItem("lunar-gate-site", e.target.value); }} options={data.sites.map((s) => ({ value: s.id, label: s.camera_label ? `${s.name} (${s.camera_label})` : s.name }))} /></Field>
       {capture ? <ConfirmScan capture={capture} site={siteRow!} vehicles={data.vehicles} onClose={(saved) => {
-        if (saved) { booked.set(saved.plateNumber, Date.now()); add({ plate: saved.plateNumber, ok: true, loadId: saved.loadId, text: `${saved.challanNo}: ${n1(saved.brass)} brass of ${saved.material}` }); }
+        if (saved) { expectDump({ id: saved.loadId, plate: saved.plateNumber, needMaterial: false }); booked.set(saved.plateNumber, Date.now()); add({ plate: saved.plateNumber, ok: true, loadId: saved.loadId, text: `${saved.challanNo}: ${n1(saved.brass)} brass of ${saved.material}` }); }
         setCapture(null); paused.current = false; void recent.reload();
       }} /> : watched && !on ? null : (
         <div className="bracket relative overflow-hidden rounded-sm border border-line bg-black text-white" style={{ aspectRatio: `${frame.w} / ${frame.h}` }}>
@@ -258,6 +303,8 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
           <Button kind="primary" className="min-h-14 text-lg" busy={scanning} disabled={!ready} onClick={() => void captureNow()}><ScanLine size={20} /> {scanning ? "Reading plate…" : "Capture & Scan Plate"}</Button>
           <Button className="min-h-14" onClick={halt}><Square size={16} /> Stop</Button>
         </div>
+        {waiting.map((d) => <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-sm border border-line bg-card px-4 py-2.5"><Plate>{d.plate}</Plate><span className="flex-1 text-muted">Dump photo is taken when the truck leaves</span>
+          <Button small onClick={() => { const shot = grab(view.current); if (shot) void sendDump(d, shot).then(() => recent.reload()); }}><Camera size={16} /> Take it now</Button></div>)}
       </>}
       <Card title="Recent Site Entries" action={<MonitorPill site={siteRow!} here={on} />}>
         {!entries.length ? <p className="text-muted">No trucks yet.</p> : (
@@ -266,10 +313,11 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
               <Plate>{e.plate}</Plate>
               <span className="flex min-w-0 flex-1 items-center gap-2">{!e.ok && <TriangleAlert size={17} className="shrink-0 text-warn" />}<span className="min-w-0">{e.text}</span></span>
               <span className="ml-auto text-sm text-muted">{fmtDateTime(e.at)}</span>
-              {e.loadId && <a href={`/api/loads/${e.loadId}/challan`} target="_blank" rel="noreferrer" aria-label={`Challan for ${e.plate}`} className={btnClass("quiet", true)}><Eye size={16} /></a>}
+              {e.loadId && <Button small kind="quiet" aria-label={`Challan for ${e.plate}`} onClick={() => setViewing({ id: e.loadId!, challan_no: e.challan ?? "" })}><Eye size={16} /></Button>}
             </li>))}</ul>
         )}
       </Card>
+      {viewing && <ChallanViewer load={viewing} site={siteRow?.name} onClose={() => setViewing(null)} />}
       {on && <details className="rounded-sm border border-line bg-card">
         <summary className="min-h-11 px-4 py-2.5 font-medium">Gate settings</summary>
         <div className="grid gap-4 border-t border-line p-4">

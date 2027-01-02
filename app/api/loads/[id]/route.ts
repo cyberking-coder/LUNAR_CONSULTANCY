@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { fail, isUuid, requireUser } from "@/lib/auth";
+import { restampDump } from "@/lib/proof";
 import { generateChallan, removeFiles } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
 
@@ -26,7 +27,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
   const { data, error } = await db.from("material_loads").update(patch).eq("id", id).eq("company_id", p.company_id).is("bill_id", null).select("id");
   if (error) return error.code === "23503" ? fail(400, "Unknown material.") : fail(500, error.message);
   if (!data.length) return fail(409, "This load is already billed (or was deleted), so it can't be changed.");
-  after(() => generateChallan(db, p.company_id, id).then(() => {}, (e: Error) => console.error("Challan not saved:", e.message)));
+  after(() => restampDump(db, p.company_id, id).then(() => generateChallan(db, p.company_id, id)).then(() => {}, (e: Error) => console.error("Challan not saved:", e.message)));
   return NextResponse.json({ ok: true });
 }
 
@@ -37,10 +38,10 @@ export async function DELETE(_: Request, { params }: Ctx) {
   const { id } = await params;
   if (!isUuid(id)) return fail(404, "Load not found.");
   const db = adminDb();
-  const { data, error } = await db.from("material_loads").delete().eq("id", id).eq("company_id", p.company_id).is("bill_id", null).select("challan_path, snapshot_path");
+  const { data, error } = await db.from("material_loads").delete().eq("id", id).eq("company_id", p.company_id).is("bill_id", null).select("challan_path, snapshot_path, entry_snapshot_url, dump_snapshot_url");
   if (error) return fail(500, error.message);
   if (!data.length) return fail(409, "This load is already billed, so it can't be deleted.");
-  const paths = [data[0].challan_path, data[0].snapshot_path].filter(Boolean) as string[];
+  const paths = [...new Set(Object.values(data[0]).filter(Boolean))] as string[];
   if (paths.length) await removeFiles(db, paths);
   return NextResponse.json({ ok: true });
 }

@@ -1,14 +1,16 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Camera, Cctv, Download, Eye, ImageIcon, ReceiptIndianRupee, Shuffle, Trash2 } from "lucide-react";
+import { Camera, Cctv, Download, Eye, ReceiptIndianRupee, Shuffle, Trash2 } from "lucide-react";
 import { normalizePlate } from "@/lib/domain";
 import { fmtDateTime, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { Load, Site, Vehicle } from "@/lib/types";
+import { ChallanViewer } from "./challan-viewer";
 import { api, ApiError, q, useData } from "./hooks";
 import { MonitorPill } from "./monitor-pill";
 import { MaterialTag, useMaterials } from "./materials";
+import { ProofCount } from "./proof-count";
 import { useIsDemo, useToast } from "./providers";
 import { Badge, btnClass, Button, Card, Confirm, Empty, Field, Input, NumberInput, Plate, Select, Table, Waiting } from "./ui";
 
@@ -58,7 +60,8 @@ function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: V
       toast(`${r.plateNumber} unloaded ${n1(r.brass)} brass of ${r.material}`);
       r.warnings.forEach((w) => toast(w, "error"));
     } catch (e) {
-      toast(e instanceof ApiError && e.code === "UNKNOWN_VEHICLE" ? `${p} isn't in Vehicle Details. Enter its load in brass to record it.` : (e as Error).message, "error");
+      // An unknown truck opens the "Unregistered vehicle" pop-up by itself.
+      if (!(e instanceof ApiError && e.code === "UNKNOWN_VEHICLE")) toast((e as Error).message, "error");
     } finally { setBusy(false); }
   }
   const random = () => {
@@ -67,7 +70,7 @@ function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: V
   };
 
   return (
-    <Card title={demo ? "Simulate CCTV Plate Scan" : "Add a truck by hand"} action={demo && vehicles.length > 0 && site.status === "Active" && <Button small onClick={random} busy={busy}><Shuffle size={16} /> Random truck</Button>}>
+    <Card title={demo ? "Simulate CCTV Plate Scan" : "Add a truck by hand"} action={demo && vehicles.length > 0 && site.status === "Active" && <span className="flex flex-wrap gap-2"><Button small onClick={random} busy={busy}><Shuffle size={16} /> Random truck</Button><Button small onClick={() => void scan(`MH 14 KQ ${1000 + Math.floor(Math.random() * 9000)}`, "", "")} busy={busy}>Unregistered truck</Button></span>}>
       {site.status !== "Active" ? <p className="text-muted">This site is {site.status.toLowerCase()}, so its gate is closed. Set the status to Active to record loads.</p> : <>
         <div className="grid gap-5 lg:grid-cols-[1fr_17rem]">
           <form className="grid content-start gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void scan(plate, material, vehicle ? "" : brass); }}>
@@ -104,6 +107,7 @@ function LoadsTable({ loads, onDone }: { loads: Load[]; onDone: () => void }) {
   const toast = useToast();
   const { supply } = useMaterials();
   const [deleting, setDeleting] = useState<Load | null>(null);
+  const [viewing, setViewing] = useState<Load | null>(null);
   const [saving, setSaving] = useState("");
   return (
     <Card title="Inbound loads">
@@ -123,9 +127,9 @@ function LoadsTable({ loads, onDone }: { loads: Load[]; onDone: () => void }) {
               )}{<span className="mt-0.5 block text-xs text-muted">{l.is_override || l.material_source === "manual" ? "Set manually" : l.material_source === "camera" ? "Recognised from camera" : l.source === "auto-camera" ? "Vehicle default, not seen by camera" : ""}</span>}</td>
               <td className="tabular-nums">{n1(l.brass)}</td>
               <td><span className="flex items-center gap-1 whitespace-nowrap">{l.challan_no}
-                <a href={`/api/loads/${l.id}/challan`} target="_blank" rel="noreferrer" aria-label={`View challan ${l.challan_no}`} className={btnClass("quiet", true)}><Eye size={17} /></a>
+                <Button small kind="quiet" onClick={() => setViewing(l)} aria-label={`View challan ${l.challan_no}`}><Eye size={17} /></Button>
                 <a href={`/api/loads/${l.id}/challan?download`} aria-label={`Download challan ${l.challan_no}`} className={btnClass("quiet", true)}><Download size={17} /></a>
-                {l.snapshot_path && <a href={`/api/files?path=${encodeURIComponent(l.snapshot_path)}`} target="_blank" rel="noreferrer" aria-label={`View snapshot for ${l.challan_no}`} className={btnClass("quiet", true)}><ImageIcon size={17} /></a>}
+                <ProofCount load={l} />
               </span></td>
               <td>{l.bill_id ? <a href={`/api/bills/${l.bill_id}/pdf`} target="_blank" rel="noreferrer"><Badge tone="ok">Billed</Badge></a> : <BillButton loadId={l.id} />}</td>
               <td>{!l.bill_id && <Button small kind="quiet" aria-label={`Delete ${l.challan_no}`} onClick={() => setDeleting(l)}><Trash2 size={16} /></Button>}</td>
@@ -133,6 +137,7 @@ function LoadsTable({ loads, onDone }: { loads: Load[]; onDone: () => void }) {
           ))}
         </Table>
       )}
+      {viewing && <ChallanViewer load={viewing} onClose={() => { setViewing(null); onDone(); }} />}
       {deleting && <Confirm title={`Delete load ${deleting.challan_no}?`} label="Delete load" onClose={() => setDeleting(null)}
         body={`${n1(deleting.brass)} brass from ${deleting.plate} will be taken off the delivered total, and its challan removed.`}
         onConfirm={async () => { await api(`/api/loads/${deleting.id}`, "DELETE"); setDeleting(null); onDone(); }} />}

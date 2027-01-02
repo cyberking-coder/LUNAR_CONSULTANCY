@@ -2,8 +2,9 @@
 LUNAR ERP camera bridge. Runs in the background; no browser needs to be open.
 
 It asks the ERP for every active site with a saved camera, watches them all, and
-  - reads number plates and books each truck        POST /api/anpr/scan
-  - recognises the pile a truck leaves behind       POST /api/anpr/material
+  - reads number plates and books each truck        POST /api/anpr/scan, with the entry photo
+  - once the truck has dumped and left, sends the dump photo and the material it recognised
+                                                    PATCH /api/material-logs/<id>/dump-proof
   - times the excavator as WORKING or IDLE          POST /api/excavator/state
 
     python anpr_server.py                                   # all saved site cameras
@@ -307,7 +308,7 @@ class Erp:
 
     def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         """(status, answer). Status 0 means the ERP can't be reached."""
-        if self.dry and method == "POST":
+        if self.dry and method != "GET":
             return 201, {}
         try:
             # Local "npm run dev:phone" uses a self-made certificate; --insecure accepts it.
@@ -343,7 +344,9 @@ class Site:
         self.yard: deque[np.ndarray] = deque(maxlen=8)  # the last 16 seconds without a truck
         self.yard_at = 0.0
         self.before: np.ndarray | None = None
-        self.load: str | None = None
+        self.load: str | None = None  # the delivery that still needs its dump photo
+        self.recent: deque[np.ndarray] = deque(maxlen=3)  # the last seconds while that truck is here
+        self.recent_at = 0.0
 
     def truck_here(self, now: float):
         """A truck was seen, or its plate was read. Keeps the yard as it was before it came in."""
@@ -382,13 +385,15 @@ def watch(site: Site, detector: Detector, erp: Erp, samples: list[dict], args) -
     if site.plates:
         if site.trucks:
             site.truck_here(now)
+            if site.load and now - site.recent_at > 2:
+                site.recent.append(frame)
+                site.recent_at = now
         elif now - site.truck_at > 5:
             if site.load:
                 load, site.load = site.load, None
                 material = new_pile(site.before, thumb(frame), samples, [tuple(v * 640 / frame.shape[1] for v in d) for d in site.diggers]) if site.before is not None else None
-                if material:
-                    status, data = erp.call("POST", "/api/anpr/material", {"loadId": load, "material": material})
-                    say(f"[{site.name}] new pile looks like {material}" + ("" if status == 200 or erp.dry else f", not saved: {data.get('error')}"))
+                dump_proof(site, erp, load, frame, material)
+                site.recent.clear()
                 site.yard.clear()
             if now - site.yard_at > 2:
                 site.yard.append(thumb(frame))
@@ -420,17 +425,47 @@ def read(site: Site, reader, erp: Erp, args) -> bool:
         wait, load = send(site, erp, args, plate, conf, frame)
         site.ignore_until[plate] = time.monotonic() + wait
         if load:
+            if site.load and site.load != load and site.recent:
+                # The next truck came before the yard was empty. Show what the last one left.
+                dump_proof(site, erp, site.load, site.recent[0], None)
+            site.recent.clear()
             site.load = load
     return True
 
 
-def send(site: Site, erp: Erp, args, plate: str, confidence: float, frame: np.ndarray) -> tuple[float, str | None]:
-    """Post one truck. Returns how many seconds to ignore this plate for, and the new load's id."""
+def photo(frame: np.ndarray) -> str:
+    """The frame as JPEG text, at most 1280 wide. The ERP stamps the date, time, site and plate on it."""
     h, w = frame.shape[:2]
     if w > 1280:
         frame = cv2.resize(frame, (1280, int(h * 1280 / w)), interpolation=cv2.INTER_AREA)
-    jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 82])[1].tobytes()
-    body = {"plateNumber": plate, "confidence": round(confidence, 4), "snapshotBase64": base64.b64encode(jpg).decode()}
+    return base64.b64encode(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()).decode()
+
+
+def dump_proof(site: Site, erp: Erp, load: str, frame: np.ndarray, material: str | None) -> threading.Thread:
+    """Send the picture of what a truck left behind. Runs on its own, so a slow network never stops the watching."""
+    taken, body = time.monotonic(), {"dumpSnapshotBase64": photo(frame)} | ({"materialType": material} if material else {})
+
+    def run():
+        for wait in (3, 10, 30, 60, 0):
+            status, data = erp.call("PATCH", f"/api/material-logs/{load}/dump-proof", body | {"ageSeconds": round(time.monotonic() - taken, 1)})
+            if status == 409 and material:  # someone added the photo by hand already
+                status, data = erp.call("POST", "/api/anpr/material", {"loadId": load, "material": material})
+            if 0 < status < 500 or not wait:
+                break
+            time.sleep(wait)
+        if status in (200, 201):
+            say(f"[{site.name}] dump photo saved" + (f", the pile looks like {material}" if material else ""))
+        elif status != 410:  # 410: the truck was ignored in the ERP
+            say(f"[{site.name}] dump photo not saved: {data.get('error')}")
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
+def send(site: Site, erp: Erp, args, plate: str, confidence: float, frame: np.ndarray) -> tuple[float, str | None]:
+    """Post one truck. Returns how many seconds to ignore this plate for, and the id its dump photo belongs to."""
+    body = {"plateNumber": plate, "confidence": round(confidence, 4), "entrySnapshotBase64": photo(frame)}
     body |= {"siteId": site.row["id"]} if site.row.get("id") else {"site": site.name}
     status, data = erp.call("POST", "/api/anpr/scan", body)
     if erp.dry:
@@ -438,6 +473,10 @@ def send(site: Site, erp: Erp, args, plate: str, confidence: float, frame: np.nd
     elif status == 201:
         say(f"[{site.name}] {plate} saved as {data['challanNo']}: {data['brass']} brass of {data['material']}")
         return args.cooldown, data["loadId"]
+    elif status == 422 and data.get("scanId"):
+        # The ERP shows a pop-up. If the truck is added there, this delivery carries on with the same photos.
+        say(f"[{site.name}] {plate} is not in Vehicle Details. Waiting for Add or Ignore in the ERP.")
+        return args.cooldown, data["scanId"]
     else:
         say(f"[{site.name}] {plate} not saved: {data.get('error')}")
     if status == 409:

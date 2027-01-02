@@ -73,22 +73,32 @@ function footer(doc: jsPDF, text: string) {
     doc.text(`Page ${p} of ${doc.getNumberOfPages()}`, w - M, h - 8, { align: "right" });
   }
 }
-/** A5 landscape delivery challan. Quantities only, never prices. */
-export function challanPdf(c: Issuer, load: Load, capacity: number, site: Site, client: Client | null, snapshot?: Picture | null): Buffer {
+/** A5 landscape delivery challan with its two proof photos. Quantities only, never prices. */
+export function challanPdf(c: Issuer, load: Load, capacity: number, site: Site, client: Client | null, entry?: Picture | null, dump?: Picture | null): Buffer {
   const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "landscape" });
   const w = doc.internal.pageSize.getWidth();
   const top = header(doc, c, "DELIVERY CHALLAN", []);
+  const label = { cellWidth: 25, textColor: GREY };
   autoTable(doc, {
-    startY: top + 4, margin: { left: M, right: M }, tableWidth: snapshot ? w - 2 * M - 62 : w - 2 * M, theme: "plain",
-    styles: { font: "helvetica", fontSize: 10, cellPadding: 1.55, textColor: INK },
-    columnStyles: { 0: { cellWidth: 32, textColor: GREY } },
+    startY: top + 2, margin: { left: M, right: M }, theme: "plain",
+    styles: { font: "helvetica", fontSize: 10, cellPadding: { vertical: 1.1, horizontal: 1 }, textColor: INK },
+    columnStyles: { 0: label, 1: { cellWidth: 68 }, 2: label },
     body: [
-      ["Challan No.", load.challan_no], ["Date / Time", `${fmtDate(load.entry_at)}, ${fmtTime(load.entry_at)}`],
-      ["Vehicle", `${load.plate} · ${qty(capacity)} brass`], ["Material", load.material], ["Quantity", `${qty(load.brass)} brass`],
-      ["Delivered To", [site.name, site.location].filter(Boolean).join("\n")], ["Client", client?.name ?? "-"],
-    ].map((r) => r.map(safe)),
+      ["Challan No.", load.challan_no, "Date / Time", `${fmtDate(load.entry_at)}, ${fmtTime(load.entry_at)}`],
+      ["Vehicle", `${load.plate} · ${qty(capacity)} brass`, "Quantity", `${qty(load.brass)} brass`],
+      ["Material", load.material, "Client", client?.name ?? "-"],
+      ["Delivered To", { content: safe([site.name, site.location].filter(Boolean).join(", ")), colSpan: 3 }],
+    ].map((r) => r.map((cell) => (typeof cell === "string" ? safe(cell) : cell))),
   });
-  picture(doc, snapshot, w - M, top + 6, 58, 50, true);
+  // Both photos fill what is left above the signatures.
+  const y = endY(doc) + 6, gap = 6, boxW = (w - 2 * M - gap) / 2, boxH = 114 - y;
+  ([["1. Entry Proof (Plate & Time)", entry], ["2. Dump Proof (Material & Time)", dump]] as const).forEach(([title, photo], i) => {
+    const x = M + i * (boxW + gap);
+    doc.setFont("helvetica", "bold").setFontSize(8.5).setTextColor(...INK).text(title, x, y - 1.5);
+    if (picture(doc, photo, x, y, boxW, boxH)) return;
+    doc.setDrawColor(...LINE).setFillColor(247, 248, 246).setLineDashPattern([1.5, 1.5], 0).rect(x, y, boxW, boxH, "FD").setLineDashPattern([], 0);
+    doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(...GREY).text("Pending Capture", x + boxW / 2, y + boxH / 2 + 1, { align: "center" });
+  });
   return signatures(doc, "Driver's Signature");
 }
 

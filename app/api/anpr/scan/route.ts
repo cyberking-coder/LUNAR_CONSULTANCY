@@ -1,16 +1,19 @@
 import { after, NextResponse } from "next/server";
 import { fail, isUuid, requireDevice, requireUser } from "@/lib/auth";
 import { findSite, normalizePlate } from "@/lib/domain";
-import { BUCKET, filePath, generateChallan, imageType } from "@/lib/storage";
+import { readPhoto, saveDump, saveEntry, saveUnregistered, takenAt } from "@/lib/proof";
+import { generateChallan } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
 import type { Load } from "@/lib/types";
 
-const MAX_SNAPSHOT = 8 * 1024 * 1024;
-
 /**
  * Gate scan. Called by the phone-camera bridge (x-api-key) or by a signed-in user.
- * Body: { plateNumber, materialType?, siteId?, site?, cameraId?, confidence?, snapshotBase64? }
+ * Body: { plateNumber, materialType?, siteId?, site?, cameraId?, confidence?,
+ *         entrySnapshotBase64?, dumpSnapshotBase64?, ageSeconds? }
  * `site` is a name or code ("Site A"); without it the camera ID decides the site.
+ * The dump photo is usually sent a little later: PATCH /api/material-logs/<loadId>/dump-proof.
+ * ageSeconds: how long ago the plate was read. snapshotBase64, the older name of the entry photo, still works.
+ * A plate that isn't in Vehicle Details answers 422 with a scanId and raises a pop-up in the ERP.
  * Signed-in users may also send { brass, source }.
  */
 export async function POST(request: Request) {
@@ -36,14 +39,10 @@ export async function POST(request: Request) {
   const confidence = typeof body.confidence === "number" && body.confidence >= 0 && body.confidence <= 1 ? body.confidence : null;
   const brass = userId && Number(body.brass) > 0 && Number(body.brass) <= 50 ? Number(body.brass) : null;
 
-  let photo: { data: Buffer; mime: string; ext: string } | null = null;
-  if (typeof body.snapshotBase64 === "string" && body.snapshotBase64) {
-    if (body.snapshotBase64.length > MAX_SNAPSHOT * 1.4) return fail(413, "The snapshot is larger than 8 MB.");
-    const data = Buffer.from(body.snapshotBase64.replace(/^data:[^,]*,/, ""), "base64");
-    const type = imageType(data);
-    if (!type) return fail(400, "snapshotBase64 must be a JPEG or PNG image.");
-    photo = { data, mime: type.mime, ext: type.ext };
-  }
+  const entry = readPhoto(body.entrySnapshotBase64 ?? body.snapshotBase64, "entrySnapshotBase64"), dump = readPhoto(body.dumpSnapshotBase64, "dumpSnapshotBase64");
+  if (typeof entry === "string") return fail(400, entry);
+  if (typeof dump === "string") return fail(400, dump);
+  const at = takenAt(body.ageSeconds);
 
   const db = adminDb();
   if (material) {
@@ -65,7 +64,7 @@ export async function POST(request: Request) {
     p_camera: typeof body.cameraId === "string" && body.cameraId ? body.cameraId.slice(0, 60) : null,
     p_confidence: confidence, p_brass: brass, p_user: userId,
     p_source: !userId ? "anpr" : auto ? "auto-camera" : body.source === "gate-camera" ? "gate-camera" : "simulator",
-    p_by_camera: auto,
+    p_by_camera: auto, p_at: at,
     p_bypass: demo && !auto, // only the live demo may repeat a truck straight away
   });
   if (error) return fail(500, error.message);
@@ -74,7 +73,12 @@ export async function POST(request: Request) {
     case "duplicate":
       return fail(409, `${plate} was already scanned. Try again in ${result.retry_after}s.`, { code: "DUPLICATE", plateNumber: plate, retryAfter: result.retry_after });
     case "unknown_vehicle":
-      return fail(422, `${plate} is not in Vehicle Details, so its capacity is unknown.`, { code: "UNKNOWN_VEHICLE", plateNumber: plate });
+      // The office gets a pop-up with this photo. The dump photo can be sent to the same scanId.
+      try {
+        if (entry && !result.repeat) await saveUnregistered(db, company, result.scan_id, "entry", entry);
+        if (dump && !result.repeat) await saveUnregistered(db, company, result.scan_id, "dump", dump, new Date().toISOString());
+      } catch (e) { console.error("Unregistered truck:", (e as Error).message); }
+      return fail(422, `${plate} is not in Vehicle Details. Add or ignore it in the ERP.`, { code: "UNKNOWN_VEHICLE", plateNumber: plate, scanId: result.scan_id });
     case "unknown_camera":
       return fail(422, `Camera "${body.cameraId}" is not linked to any site.`, { code: "UNKNOWN_CAMERA" });
     case "camera_mismatch":
@@ -88,12 +92,10 @@ export async function POST(request: Request) {
   // The load is saved. A file problem from here on is a warning, not a failed scan.
   const load = result.load as Load;
   const warnings: string[] = [];
-  if (photo) {
-    const path = filePath(company, "snapshots", `${load.challan_no}.${photo.ext}`);
-    const up = await db.storage.from(BUCKET).upload(path, photo.data, { contentType: photo.mime, upsert: true });
-    const saved = up.error ?? (await db.from("material_loads").update({ snapshot_path: path }).eq("id", load.id)).error;
-    if (saved) warnings.push(`Snapshot not saved: ${saved.message}`);
-  }
+  try {
+    if (entry) await saveEntry(db, company, load, entry);
+    if (dump) await saveDump(db, company, load, dump, new Date().toISOString());
+  } catch (e) { warnings.push((e as Error).message); }
   // The challan is filed in the background. Opening it prints it again, so a failure here loses nothing.
   after(() => generateChallan(db, company, load.id).then(() => {}, (e: Error) => console.error("Challan not saved:", e.message)));
   return NextResponse.json({ ok: true, loadId: load.id, challanNo: load.challan_no, plateNumber: load.plate, material: load.material, brass: load.brass, siteId: load.site_id, entryAt: load.entry_at, warnings }, { status: 201 });

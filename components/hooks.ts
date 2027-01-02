@@ -58,11 +58,11 @@ export async function qWrite(query: PromiseLike<{ data: unknown; error: { messag
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public code?: string, public status?: number) { super(message); }
+  constructor(message: string, public code?: string, public status?: number, public data: Record<string, unknown> = {}) { super(message); }
 }
 export async function api<T = Record<string, unknown>>(path: string, method = "GET", body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(json.error ?? `Request failed (${r.status})`, json.code, r.status);
+  if (!r.ok) throw new ApiError(json.error ?? `Request failed (${r.status})`, json.code, r.status, json);
   return json as T;
 }

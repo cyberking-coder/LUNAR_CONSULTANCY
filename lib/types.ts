@@ -40,13 +40,24 @@ export type Vehicle = {
 export type VehicleStatus = {
   vehicle_id: string; lat: number; lng: number; speed_kmh: number; halted_since: string | null;
   queue_started_at: string | null; queue_seconds: number | null; crusher_out_at: string | null; updated_at: string;
+  /** Where it is queuing, or the crusher it last left */
+  crusher_name: string | null; crusher_lat: number | null; crusher_lng: number | null; crusher_radius_km: number | null;
 };
 
 export type Load = {
   id: string; challan_no: string; site_id: string; vehicle_id: string | null; plate: string; material: Material;
   brass: number; entry_at: string; source: string; camera_id: string | null; confidence: number | null;
   is_override: boolean; material_source: "default" | "camera" | "manual"; snapshot_path: string | null; challan_path: string | null; bill_id: string | null;
+  /** Storage paths of the two stamped photos */
+  entry_snapshot_url: string | null; dump_snapshot_url: string | null; dump_at: string | null;
 };
+/** A plate read at a gate that isn't in Vehicle Details. */
+export type UnregisteredScan = {
+  id: string; site_id: string; plate: string; scanned_at: string; confidence: number | null; material: Material | null; status: "pending" | "added" | "ignored";
+  entry_snapshot_url: string | null; dump_snapshot_url: string | null; dump_at: string | null; load_id: string | null;
+};
+/** A crusher or quarry and the circle around it. Shared by all sites. */
+export type Crusher = { id: string; name: string; area_label: string; lat: number; lng: number; radius_km: number };
 export type ExcavationLoad = { id: string; site_id: string; machine_id: string | null; plate: string; brass: number; exit_at: string; bill_id: string | null };
 
 export type BillLine = { material: string; trips: number; brass: number; rate: number; gst_percent: number; amount: number };
