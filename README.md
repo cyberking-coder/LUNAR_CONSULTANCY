@@ -52,7 +52,7 @@ npm run create-user -- LUNAR-01 "Your Name"
 
 ## Background video
 
-Save a royalty-free 1080p MP4 as `public/media/site-bg.mp4`. See [public/media](public/media/README.md). Without it, sign-in and home show an animated quarry.
+Sign-in and home play `public/media/site-bg.mp4` on repeat, without sound. To change it, see [public/media](public/media/README.md).
 
 ## Phones
 

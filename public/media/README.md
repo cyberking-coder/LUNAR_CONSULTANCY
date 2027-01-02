@@ -1,12 +1,14 @@
 # Background video
 
-Put your video here with exactly this name:
+The sign-in and home screens play this file on repeat, without sound:
 
     public/media/site-bg.mp4
 
-- Real footage of trucks and excavators working, wide shot, no text on it.
-- 1080p MP4 (H.264), 10 to 30 seconds, under about 15 MB. Sound isn't played.
-- Use footage you have the right to use. Pexels, Pixabay and Coverr offer royalty-free clips: search for "excavator construction site" or "dump truck quarry".
+`site-bg.jpg` is its first picture. It shows for the moment before the video starts.
 
-Until you add a video, the sign-in and home screens show an animated quarry with tippers and excavators at work. The video replaces it by itself.
-Refresh the page after adding the file.
+To change the video, replace both files and keep the names:
+
+- 1080p or 720p MP4 (H.264), 10 to 30 seconds, under about 15 MB.
+- Use footage you have the right to use.
+
+Without `site-bg.mp4`, an animated quarry is drawn instead.
