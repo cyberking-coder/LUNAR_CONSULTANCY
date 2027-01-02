@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Film, Link2, X } from "lucide-react";
+import { cameraUrl, isWebStream } from "@/lib/domain";
 import { fmtTime } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { CameraSlot, MachineState } from "@/lib/types";
@@ -85,8 +86,8 @@ export function CctvSlot({ slot, state, onMotion, onSaved }: { slot: CameraSlot;
       </div>
       <Modal title={`${slot.label} stream`} open={editing} onClose={() => setEditing(false)}>
         <Form submit="Save stream" onSubmit={async (f) => {
-          const url = String(f.get("url")).trim();
-          if (url && !/^https?:\/\//i.test(url)) throw new Error("The address must start with http:// or https://");
+          const url = cameraUrl(String(f.get("url")));
+          if (url && !isWebStream(url)) throw new Error("This view can't show rtsp cameras. Use an http:// address.");
           await qWrite(db().from("camera_slots").update({ stream_url: url }).eq("id", slot.id).select("id"));
           setBroken(""); setEditing(false); onSaved();
         }}>

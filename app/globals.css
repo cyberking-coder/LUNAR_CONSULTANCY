@@ -99,6 +99,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.7); }
 .leaflet-container .leaflet-control-attribution { background: rgb(9 10 12 / 0.8); color: var(--muted); }
 .leaflet-container .leaflet-control-attribution a { color: var(--ink); }
 .leaflet-bar a { background: var(--card); color: var(--ink); border-color: var(--line); }
+.leaflet-container .leaflet-control-layers { background: var(--card); color: var(--ink); border-color: var(--line); font-size: 14px; }
 .leaflet-bar a:hover { background: var(--sunk); color: var(--ink); }
 .start-dot { width: 18px; height: 18px; border-radius: 50%; border: 5px solid #1557b0; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.4); }
 .area-name { color: #8a3d06; font: 600 13px/18px var(--font-sans); text-align: center; white-space: nowrap; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }

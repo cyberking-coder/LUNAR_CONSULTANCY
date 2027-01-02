@@ -17,6 +17,7 @@ export const CameraHelp = () => (
   <ul className="space-y-1 text-sm text-muted [&_b]:font-mono [&_b]:font-medium [&_b]:text-ink">
     <li>IP Webcam (Android): <b>http://&lt;phone-ip&gt;:8080/video</b></li>
     <li>DroidCam: <b>http://&lt;phone-ip&gt;:4747/video</b></li>
+    <li>Phone and computer must be on the same Wi-Fi or hotspot.</li>
     <li>CCTV: <b>rtsp://…</b> (read by the camera bridge)</li>
   </ul>
 );

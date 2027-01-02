@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import { ExternalLink, LocateFixed, Route } from "lucide-react";
 import { bearing, haversineKm } from "@/lib/domain";
-import { area, placePin, streets, text } from "@/lib/map";
+import { area, detailed, placePin, satellite, streets, text } from "@/lib/map";
 import type { Crusher, LatLng } from "@/lib/types";
 
 /** Hywa from above, nose up (north). */
@@ -13,11 +14,16 @@ const TRUCK = `<svg viewBox="0 0 64 64" aria-hidden="true">
 </svg>`;
 const truckIcon = () => L.divIcon({ className: "", html: `<div class="truck-pin">${TRUCK}</div>`, iconSize: [64, 64], iconAnchor: [32, 32] });
 const dot = L.divIcon({ className: "", iconSize: [18, 18], iconAnchor: [9, 9], html: '<div class="start-dot"></div>' });
+const FOLLOW_ZOOM = 17;
+const FIT: L.FitBoundsOptions = { padding: [44, 44], maxZoom: 16 };
+// Leaflet ignores a view change while another one is still animating, so automatic ones don't animate.
+const FIT_NOW: L.FitBoundsOptions = { ...FIT, animate: false };
+const NO_PATH: LatLng[] = [];
 type Point = { name: string; pos: LatLng };
 
 /** Load with next/dynamic and ssr: false. Without `heading`, the truck turns to face the way it last moved. */
-export default function RouteMap({ route, real, crusher, site, crushers, truck, heading, halted, label }: {
-  route: LatLng[] | null; real: boolean; crusher: Point | null; site: Point | null; crushers: Crusher[]; truck: LatLng | null; heading: number | null; halted: boolean; label: string;
+export default function RouteMap({ route, real, crusher, site, crushers, truck, trail = NO_PATH, heading, halted, label, className = "h-[68dvh] min-h-96" }: {
+  route: LatLng[] | null; real: boolean; crusher: Point | null; site: Point | null; crushers: Crusher[]; truck: LatLng | null; trail?: LatLng[]; heading: number | null; halted: boolean; label: string; className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
@@ -26,17 +32,30 @@ export default function RouteMap({ route, real, crusher, site, crushers, truck, 
   const marker = useRef<L.Marker | null>(null);
   const turned = useRef(0);
   const view = useRef<L.LatLngBounds | null>(null);
+  const driven = useRef<L.Polyline | null>(null);
+  // A live truck is followed up close, like in Google Maps. The sample trip shows its whole route.
+  const [follow, setFollow] = useState(heading === null);
+  const following = useRef(follow);
+  function show(mode: "truck" | "route") {
+    const m = map.current!, here = marker.current?.getLatLng();
+    following.current = mode === "truck"; setFollow(following.current);
+    if (mode === "truck" && here) m.setView(here, Math.max(m.getZoom(), FOLLOW_ZOOM));
+    if (mode === "route" && view.current) { const b = L.latLngBounds(view.current.getSouthWest(), view.current.getNorthEast()); if (here) b.extend(here); m.fitBounds(b, FIT); }
+  }
   const shapeKey = JSON.stringify([route, crusher, site]), areaKey = JSON.stringify(crushers.map((c) => [c.name, c.lat, c.lng, c.radius_km]));
 
   useEffect(() => {
-    const m = L.map(box.current!, { scrollWheelZoom: false }).setView([18.5204, 73.8567], 11);
+    const m = L.map(box.current!).setView([18.5204, 73.8567], 11);
     map.current = m;
-    streets().addTo(m);
+    const plain = streets().addTo(m);
+    L.control.layers({ Map: plain, Detailed: detailed(), Satellite: satellite() }, undefined, { collapsed: false }).addTo(m);
+    L.control.scale({ imperial: false }).addTo(m);
+    m.on("dragstart", () => { following.current = false; setFollow(false); });
     areas.current = L.layerGroup().addTo(m);
     layers.current = L.layerGroup().addTo(m);
-    const ro = new ResizeObserver(() => { m.invalidateSize(); if (view.current) m.fitBounds(view.current, { padding: [44, 44], maxZoom: 15 }); });
+    const ro = new ResizeObserver(() => { m.invalidateSize(); const here = marker.current?.getLatLng(); if (following.current && here) m.setView(here, undefined, { animate: false }); else if (view.current && !following.current) m.fitBounds(view.current, FIT_NOW); });
     ro.observe(box.current!);
-    return () => { ro.disconnect(); m.remove(); map.current = marker.current = null; view.current = null; };
+    return () => { ro.disconnect(); m.remove(); map.current = marker.current = driven.current = null; view.current = null; };
   }, []);
 
   useEffect(() => {
@@ -61,7 +80,7 @@ export default function RouteMap({ route, real, crusher, site, crushers, truck, 
     const all = [...(pts ?? []), ...(from ? [from.pos] : []), ...(to ? [to.pos] : [])];
     const here = marker.current?.getLatLng();
     if (here) all.push([here.lat, here.lng]);
-    if (all.length) { view.current = L.latLngBounds(all); m.fitBounds(view.current, { padding: [44, 44], maxZoom: 15 }); }
+    if (all.length) { view.current = L.latLngBounds(all); if (!following.current || !here) m.fitBounds(view.current, FIT_NOW); }
   }, [shapeKey, real]);
 
   const lat = truck?.[0], lng = truck?.[1];
@@ -79,8 +98,9 @@ export default function RouteMap({ route, real, crusher, site, crushers, truck, 
     if (svg) svg.style.transform = `rotate(${turned.current}deg)`;
     if (isNew) {
       view.current = view.current ? view.current.extend(to) : L.latLngBounds([to, to]);
-      if (!m.getBounds().contains(to) || view.current.getNorthEast().equals(view.current.getSouthWest())) m.fitBounds(view.current, { padding: [44, 44], maxZoom: 15 });
-    } else if (!m.getBounds().contains(to)) m.panTo(to); // keep the truck in view
+      if (following.current) m.setView(to, FOLLOW_ZOOM, { animate: false });
+      else if (!m.getBounds().contains(to) || view.current.getNorthEast().equals(view.current.getSouthWest())) m.fitBounds(view.current, FIT_NOW);
+    } else if (following.current ? km > 0 : !m.getBounds().contains(to)) m.panTo(to, { animate: km < 2, duration: 1.2, easeLinearity: 1 }); // keep the truck in view
     // Live positions arrive every couple of seconds: glide between them.
     if (heading !== null || km > 2 || km === 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) { pinned.setLatLng(to); return; }
     const began = performance.now();
@@ -92,5 +112,20 @@ export default function RouteMap({ route, real, crusher, site, crushers, truck, 
     return () => cancelAnimationFrame(frame);
   }, [lat, lng, heading, halted, label]);
 
-  return <div ref={box} className="fleet-map h-[62dvh] min-h-80 w-full rounded-sm border border-line" role="region" aria-label="Live map" />;
+  useEffect(() => {
+    driven.current ??= L.polyline([], { color: "#ff5a1f", weight: 5, opacity: 0.95, lineJoin: "round", lineCap: "round", interactive: false }).addTo(map.current!);
+    driven.current.setLatLngs(lat === undefined || lng === undefined || !trail.length ? trail : [...trail, [lat, lng]]);
+  }, [trail, lat, lng]);
+
+  const tool = "inline-flex min-h-10 items-center gap-1.5 rounded-sm border border-line bg-card px-3 text-sm font-medium shadow hover:bg-sunk";
+  return (
+    <div className="relative">
+      <div ref={box} className={`fleet-map ${className} w-full rounded-sm border border-line`} role="region" aria-label="Live map" />
+      <div className="absolute right-2 bottom-7 z-[1] flex flex-wrap justify-end gap-2">
+        {truck && !follow && <button type="button" className={tool} onClick={() => show("truck")}><LocateFixed size={16} /> Follow truck</button>}
+        {follow && route && <button type="button" className={tool} onClick={() => show("route")}><Route size={16} /> Whole route</button>}
+        {truck && <a className={tool} href={`https://www.google.com/maps/search/?api=1&query=${truck[0].toFixed(6)},${truck[1].toFixed(6)}`} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Google Maps</a>}
+      </div>
+    </div>
+  );
 }

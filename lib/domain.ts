@@ -79,6 +79,7 @@ export const PROOF_TITLES = {
 export function cameraUrl(raw: string): string {
   let s = raw.trim();
   if (!s) return "";
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(s)) s += ":8080"; // only the phone's IP: IP Webcam's usual port
   if (!/^[a-z]+:\/\//i.test(s)) s = `http://${s}`;
   if (!/^(https?|rtsp):\/\/[^\s/]+\S*$/i.test(s)) throw new Error("Enter the camera address, for example http://192.168.1.5:8080/video");
   // IP Webcam (8080) and DroidCam (4747) both show their picture at /video.

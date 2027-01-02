@@ -8,11 +8,14 @@ const DEVICE_ROUTES = new Set(["/api/anpr/scan", "/api/anpr/material", "/api/exc
 const DEVICE_PHOTO = /^\/api\/material-logs\/[^/]+\/dump-proof$/;
 /** Open to visitors: both create a login of their own. */
 const PUBLIC_ROUTES = new Set(["/api/signup", "/api/demo"]);
+/** A truck's GPS link, opened on a phone without a login. The signed code in it is checked by the page and the route. */
+const GPS_LINK = /^\/(api\/)?gps\/[^/]+$/;
 
 export async function proxy(request: NextRequest) {
   if (!isConfigured) return NextResponse.next(); // the layout shows the setup screen
   const { pathname } = request.nextUrl;
   // Devices: these routes check the x-api-key themselves.
+  if (GPS_LINK.test(pathname)) return NextResponse.next();
   if (request.headers.has("x-api-key") && (DEVICE_ROUTES.has(pathname) || DEVICE_PHOTO.test(pathname))) return NextResponse.next();
 
   let response = NextResponse.next({ request });

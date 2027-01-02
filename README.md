@@ -100,7 +100,19 @@ For each truck of murrum leaving, choose the truck, take the loading and exit ph
 
 ## GPS
 
-On the driver's phone open **GPS Tracker**, choose the truck and tap **Start**. The phone is then paired with that truck. A GPS device can send `{"deviceId", "lat", "lng", "speedKmh"}` to `/api/tracking/ping` with the device key, once its ID is saved on the vehicle.
+To use a phone as a truck's tracker, keep `npm run dev` running and open a second terminal:
+
+```bash
+npm run phone-link
+```
+
+It prints a temporary https address, so the phone can use its own mobile data. It uses `ssh` and the free [localhost.run](https://localhost.run) service, which carries the traffic between the phone and this computer. While it runs, anyone with the address can open the login page; stop it with Ctrl+C.
+
+In **Vehicle Details** tap **Connect phone GPS** on the truck, scan the code with the phone and tap **Start**. The phone needs no login, and its link can only send that truck's position. **Disconnect phone** ends the link. After a restart of `phone-link` the address changes: scan the new code. On an https website no extra address is needed.
+
+**Live Fleet Tracking** shows the truck on a street, detailed or satellite map with speed, direction and distance. Fuel level and engine stay blank until a device with those sensors is fitted.
+
+A signed-in phone can also open **GPS Tracker**, choose the truck and tap **Start**. A GPS device can send `{"deviceId", "lat", "lng", "speedKmh"}` to `/api/tracking/ping` with the device key, once its ID is saved on the vehicle.
 
 ## Vehicle certificates
 
