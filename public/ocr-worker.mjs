@@ -23,6 +23,64 @@ function tensor(ctx, w, h, mean, std) {
   return new ort.Tensor("float32", out, [1, 3, h, w]);
 }
 
+// ---- preparing the picture: grey, CLAHE (even light), bilateral filter (less noise, sharp edges), adaptive threshold
+function clahe(g, w, h, tiles = 8, clip = 3) {
+  const tw = Math.ceil(w / tiles), th = Math.ceil(h / tiles), maps = [];
+  for (let ty = 0; ty < tiles; ty++) for (let tx = 0; tx < tiles; tx++) {
+    const hist = new Float32Array(256), x1 = Math.min(w, (tx + 1) * tw), y1 = Math.min(h, (ty + 1) * th);
+    let n = 0;
+    for (let y = ty * th; y < y1; y++) for (let x = tx * tw; x < x1; x++) { hist[g[y * w + x]]++; n++; }
+    const limit = Math.max(1, (clip * n) / 256), map = new Uint8Array(256);
+    let extra = 0, sum = 0;
+    for (let i = 0; i < 256; i++) if (hist[i] > limit) { extra += hist[i] - limit; hist[i] = limit; }
+    for (let i = 0; i < 256; i++) { sum += hist[i] + extra / 256; map[i] = n ? Math.min(255, (sum * 255) / n) : i; }
+    maps.push(map);
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.max(0, Math.min(tiles - 1, y / th - 0.5)), ty = fy | 0, dy = fy - ty, by = Math.min(tiles - 1, ty + 1);
+    for (let x = 0; x < w; x++) {
+      const fx = Math.max(0, Math.min(tiles - 1, x / tw - 0.5)), tx = fx | 0, dx = fx - tx, bx = Math.min(tiles - 1, tx + 1), v = g[y * w + x];
+      out[y * w + x] = (maps[ty * tiles + tx][v] * (1 - dx) + maps[ty * tiles + bx][v] * dx) * (1 - dy) + (maps[by * tiles + tx][v] * (1 - dx) + maps[by * tiles + bx][v] * dx) * dy;
+    }
+  }
+  return out;
+}
+function bilateral(g, w, h, r = 2, tone = 40) {
+  const out = new Uint8Array(g), by = Float32Array.from({ length: 256 }, (_, d) => Math.exp((-d * d) / (2 * tone * tone)));
+  const near = [];
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) near.push([y * w + x, Math.exp(-(x * x + y * y) / (2 * r * r))]);
+  for (let y = r; y < h - r; y++) for (let x = r; x < w - r; x++) {
+    const i = y * w + x, c = g[i];
+    let sum = 0, all = 0;
+    for (const [o, k] of near) { const v = g[i + o], f = k * by[v > c ? v - c : c - v]; sum += v * f; all += f; }
+    out[i] = sum / all;
+  }
+  return out;
+}
+function threshold(g, w, h, r = 20, below = 12) {
+  const sums = new Float64Array((w + 1) * (h + 1)), out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row; } }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    const mean = (sums[y1 * (w + 1) + x1] - sums[y0 * (w + 1) + x1] - sums[y1 * (w + 1) + x0] + sums[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    out[y * w + x] = g[y * w + x] < mean - below ? 0 : 255;
+  }
+  return out;
+}
+function prepare(img, look) {
+  const ctx = canvas(img.width, img.height), { width: w, height: h } = img;
+  ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, w, h), px = d.data;
+  let g = new Uint8Array(w * h);
+  for (let i = 0; i < g.length; i++) g[i] = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8;
+  g = bilateral(clahe(g, w, h), w, h);
+  if (look === "binary") g = threshold(g, w, h);
+  for (let i = 0; i < g.length; i++) px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = g[i];
+  ctx.putImageData(d, 0, 0);
+  return ctx.canvas;
+}
+
 async function detect(det, img) {
   const s = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
   const w = Math.max(32, Math.round((img.width * s) / 32) * 32), h = Math.max(32, Math.round((img.height * s) / 32) * 32);
@@ -69,13 +127,13 @@ async function recognise({ rec, allowed }, img, b) {
   return { ...b, text: text.toUpperCase(), confidence: text ? sum / text.length : 0 };
 }
 
-self.onmessage = async ({ data: { id, image } }) => {
+self.onmessage = async ({ data: { id, image, look } }) => {
   try {
     ready ??= load();
     const m = await ready;
     if (!image) return self.postMessage({ id, lines: [] });
-    const lines = [];
-    for (const b of await detect(m.det, image)) { const r = await recognise(m, image, b); if (r.text) lines.push(r); }
+    const lines = [], picture = look === "plain" ? image : prepare(image, look);
+    for (const b of await detect(m.det, picture)) { const r = await recognise(m, picture, b); if (r.text) lines.push(r); }
     image.close();
     self.postMessage({ id, lines });
   } catch (e) {

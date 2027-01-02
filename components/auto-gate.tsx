@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Eye, ScanLine, Square, TriangleAlert } from "lucide-react";
+import { Eye, Link2, ScanLine, Square, TriangleAlert } from "lucide-react";
+import { isWebStream } from "@/lib/domain";
 import { fmtDateTime, n1 } from "@/lib/format";
 import { classify, squares, type Sample } from "@/lib/material-vision";
 import { PlateReader, type PlateRead } from "@/lib/plate-reader";
@@ -10,16 +11,18 @@ import { api, ApiError, q, useData, useNow } from "./hooks";
 import { useMaterials } from "./materials";
 import { isWatched, MonitorPill } from "./monitor-pill";
 import { ChallanViewer } from "./challan-viewer";
-import { ConfirmScan, type Capture } from "./confirm-scan";
-import { useIsDemo, useToast } from "./providers";
-import { onPhone, useCamera, type CameraSource } from "./use-camera";
-import { Banner, Button, Card, Field, Plate, Select, Waiting } from "./ui";
+import { CameraHelp, saveCamera } from "./connect-camera";
+import { useToast } from "./providers";
+import { onPhone, useCamera } from "./use-camera";
+import { Banner, Button, Card, Field, Input, Plate, Select, Waiting } from "./ui";
 
 const SURE = 0.6; // lowest reading confidence accepted
-const READS = 2; // matching reads needed
+const EVERY_MS = 1700; // one picture is checked this often
+const CLEAR = 0.85; // a registered truck read this clearly is booked at once
+const READS = 2; // matching reads needed otherwise
 const READ_WINDOW_MS = 10_000;
-const GONE_MS = 20_000; // a truck must be out of sight this long before it can be booked again
-const MATERIAL_FRAMES = 3; // frames that must agree on the material
+const AGAIN_MS = 60_000; // the same truck is booked again only after it was out of sight for a minute
+const MATERIAL_FRAMES = 2; // frames that must agree on the material
 // The dump photo is taken once the truck has gone from view and the picture is still again.
 const DUMP_AFTER_MS = 8000, DUMP_GONE_MS = 6000, DUMP_STILL_MS = 2500, DUMP_LIMIT_MS = 5 * 60_000;
 
@@ -63,7 +66,7 @@ function tiny(shot: HTMLCanvasElement): Uint8Array {
   return out;
 }
 /** Share of the picture that changed */
-const changed = (a: Uint8Array, b: Uint8Array) => { let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 18) n++; return n / a.length; };
+const changed = (a: Uint8Array, b: Uint8Array, by = 18) => { let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > by) n++; return n / a.length; };
 
 export function AutoGate({ siteParam }: { siteParam?: string }) {
   const toast = useToast();
@@ -73,11 +76,10 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
   const now = useNow(5000);
   const [cctv, setCctv] = useState<{ site: string; try: number } | null>(null);
   const [cctvError, setCctvError] = useState("");
-  const [capture, setCapture] = useState<Capture | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [typed, setTyped] = useState<{ site: string; url: string } | null>(null);
+  const [saving, setSaving] = useState(false);
   const [viewing, setViewing] = useState<Pick<Load, "id" | "challan_no"> | null>(null);
-  const readerRef = useRef<PlateReader | null>(null);
-  const paused = useRef(false);
   const { data, error, reload } = useData("auto-gate", async () => {
     const [sites, vehicles, samples] = await Promise.all([
       q<Site[]>(db().from("sites").select("*").eq("status", "Active").neq("site_type", "Excavation Only").order("created_at")),
@@ -88,10 +90,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
   }, 10_000);
   const [siteId, setSiteId] = useState(() => siteParam ?? (typeof window === "undefined" ? "" : localStorage.getItem("lunar-gate-site") ?? ""));
   const [wait, setWait] = useState(20);
-  const demo = useIsDemo();
-  const [gapChoice, setGap] = useState(10);
-  const gap = demo ? 1 : gapChoice; // minutes
-  const [status, setStatus] = useState("Watching for trucks");
+  const [status, setStatus] = useState("");
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
   const [read, setRead] = useState<PlateRead | null>(null);
@@ -100,9 +99,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
 
   const siteRow = data?.sites.find((s) => s.id === siteId) ?? data?.sites[0];
   const site = siteRow?.id ?? "", camera = siteRow?.camera_id ?? undefined, url = siteRow?.camera_stream_url ?? "";
-  const webStream = /^https?:\/\//i.test(url);
-  // One camera per site, saved on the site. Without one, this device's own camera is used.
-  const source: CameraSource = webStream ? "cctv" : onPhone() ? "phone" : "laptop";
+  const address = typed?.site === site ? typed.url : url;
   const watched = !!siteRow && isWatched(siteRow, now);
   const recent = useData(`entries-${site}`, async () => {
     if (!site) return { loads: [], unknown: [] };
@@ -114,8 +111,8 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
   }, 4000);
   const samples = data?.samples.filter((s) => s.material === null || supply.includes(s.material)) ?? [];
   const trained = new Set(samples.map((s) => s.material).filter(Boolean)).size;
-  const live = useRef({ site, camera, samples, trained, vehicles: data?.vehicles ?? [], wait, gap });
-  useEffect(() => { live.current = { site, camera, samples, trained, vehicles: data?.vehicles ?? [], wait, gap }; });
+  const live = useRef({ site, camera, samples, trained, vehicles: data?.vehicles ?? [], wait });
+  useEffect(() => { live.current = { site, camera, samples, trained, vehicles: data?.vehicles ?? [], wait }; });
   const add = useCallback((e: Omit<Entry, "id" | "at">) => setLog((l) => [{ ...e, id: entryId++, at: Date.now() }, ...l].slice(0, 30)), []);
 
   const dumps = useRef<Dump[]>([]);
@@ -142,35 +139,59 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
     ...log.filter((e) => !e.ok).map((e) => ({ key: `l${e.id}`, at: e.at, plate: e.plate, ok: false, loadId: undefined, challan: undefined, text: e.text })),
   ].sort((a, b) => b.at - a.at).slice(0, 15);
 
-  const showCctv = source === "cctv" && cctv?.site === site;
+  const showCctv = cctv?.site === site;
   const on = !!stream || showCctv;
-  const running = on && !!site;
-  const halt = () => { stop(); setCctv(null); setCctvError(""); };
-  const open = (deviceId?: string) => {
-    setProblem(""); setCctvError("");
-    if (source === "cctv") setCctv((c) => ({ site, try: (c?.try ?? 0) + 1 })); else void start(source, deviceId);
-  };
+  const running = on && scanning && !!site;
+  const halt = () => { stop(); setCctv(null); setCctvError(""); setScanning(false); };
+  const connect = () => { stop(); setProblem(""); setCctvError(""); setCctv((c) => ({ site, try: (c?.try ?? 0) + 1 })); };
+  /** Saves the address on the site and shows its picture. Returns false when this page can't show it. */
+  async function save() {
+    setSaving(true); setProblem("");
+    try {
+      const saved = await saveCamera(site, address);
+      setTyped({ site, url: saved });
+      await reload();
+      if (!saved) { halt(); toast("Camera removed from this site"); return false; }
+      if (!isWebStream(saved)) { halt(); toast("Camera saved. The camera bridge reads rtsp cameras."); return false; }
+      toast(`Camera saved for ${siteRow!.name}`);
+      connect();
+      return true;
+    } catch (e) { setProblem((e as Error).message); return false; } finally { setSaving(false); }
+  }
+  async function begin() {
+    if (!stream && !showCctv) {
+      if (!address.trim()) return setProblem("Enter the camera stream address first.");
+      if (address.trim() !== url) { if (!(await save())) return; }
+      else if (!isWebStream(url)) return setProblem("A browser can't show rtsp cameras. The camera bridge (anpr-bridge) reads this one by itself.");
+      else connect();
+    }
+    setScanning(true);
+  }
+  // Keeps the live view going: clears the message once a picture arrives and reconnects when it is lost or frozen.
+  const attempt = showCctv ? cctv.try : 0;
+  useEffect(() => {
+    if (!attempt) return;
+    let last: Uint8Array | null = null, since = Date.now();
+    const retry = () => setCctv((c) => (c?.try === attempt ? { ...c, try: c.try + 1 } : c));
+    const t = setInterval(() => {
+      const shot = grab(view.current), now = Date.now();
+      if (shot) { setCctvError(""); const small = tiny(shot); if (!last || changed(small, last, 0) > 0) since = now; last = small; }
+      if (now - since > 15_000) retry();
+    }, 2000);
+    return () => clearInterval(t);
+  }, [attempt]);
+  async function lost(n: number) {
+    const c = new AbortController(); // asks for the reason, then tries again
+    try { const r = await fetch(`/api/cameras/${site}/stream`, { signal: c.signal }); setCctvError(r.ok ? "" : ((await r.json()).error ?? "No picture from the camera.")); } catch { setCctvError("No picture from the camera."); } finally { c.abort(); }
+    setTimeout(() => setCctv((x) => (x?.try === n ? { ...x, try: n + 1 } : x)), 4000);
+  }
   const setVideo = useCallback((el: HTMLVideoElement | null) => { view.current = el; attach(el); }, [attach]);
   const setImage = useCallback((el: HTMLImageElement | null) => { view.current = el; }, []);
-
-  /** One tap: read the picture on screen now, then let the person check it before the challan is made. */
-  async function captureNow() {
-    const shot = grab(view.current), reader = readerRef.current;
-    if (!shot || !reader) return toast("The camera is still starting. Try again in a second.", "error");
-    setScanning(true);
-    paused.current = true; // so the same truck isn't booked by itself meanwhile
-    try {
-      const hit = await reader.read(shot);
-      const m = trained ? classify(squares(shot, 0, 0, shot.width, shot.height, shot.width), samples) : null;
-      setCapture({ photo: jpeg(shot), plate: hit?.plate ?? "", confidence: hit?.confidence ?? null, material: m?.material ?? "", bookedAt: hit ? booked.get(hit.plate) : 0 });
-    } catch (e) { paused.current = false; toast((e as Error).message, "error"); } finally { setScanning(false); }
-  }
 
   useEffect(() => {
     if (!running) return;
     let stopped = false;
     const reader = new PlateReader();
-    readerRef.current = reader;
     const reads: { plate: string; at: number }[] = [];
     const lastSeen = new Map<string, number>(); // booked or reported plates -> last time in view
     const queue: Visit[] = [];
@@ -182,7 +203,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
     document.addEventListener("visibilitychange", keepAwake);
 
     async function save(v: Visit) {
-      if (Date.now() - booked.get(v.plate) < live.current.gap * 60_000) return; // booked by Capture meanwhile
+      if (Date.now() - booked.get(v.plate) < AGAIN_MS) return;
       const top = Object.entries(v.votes).sort((a, b) => b[1] - a[1])[0];
       const material = top && top[1] >= MATERIAL_FRAMES ? top[0] : undefined;
       for (let attempt = 1; ; attempt++) {
@@ -217,7 +238,7 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
     async function loop() {
       try { await reader.warmUp(); if (stopped) return; setReady(true); setProblem(""); } catch (e) { if (!stopped) setProblem((e as Error).message); return; }
       while (!stopped) {
-        const shot = paused.current ? null : grab(view.current);
+        const began = Date.now(), shot = grab(view.current);
         if (!shot) { await new Promise((f) => setTimeout(f, 200)); continue; }
         try {
           const hit = await reader.read(shot);
@@ -229,9 +250,10 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
             reads.push({ plate: hit.plate, at: now });
             while (reads.length && now - reads[0].at > READ_WINDOW_MS) reads.shift();
             const last = lastSeen.get(hit.plate);
-            const blocked = (last !== undefined && now - last < GONE_MS) || now - booked.get(hit.plate) < live.current.gap * 60_000;
+            const blocked = (last !== undefined && now - last < AGAIN_MS) || now - booked.get(hit.plate) < AGAIN_MS;
             if (blocked) lastSeen.set(hit.plate, now); // still here: keep ignoring it until it leaves
-            if (!blocked && visit?.plate !== hit.plate && reads.filter((r) => r.plate === hit.plate).length >= READS) {
+            const clear = hit.confidence >= CLEAR && live.current.vehicles.some((x) => x.plate === hit.plate);
+            if (!blocked && visit?.plate !== hit.plate && (clear || reads.filter((r) => r.plate === hit.plate).length >= READS)) {
               if (visit) finish(); // the next truck is here: book the previous one now
               lastSeen.set(hit.plate, now); reads.length = 0;
               const before = lastShot; // the next truck is here: the picture just before it shows what the last one left
@@ -260,16 +282,16 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
             if (settled || now - d.at > DUMP_LIMIT_MS) void sendDump(d, shot);
           }
           if (!hit) lastShot = shot;
-          if (!visit) setStatus(hit ? `${hit.plate} in view` : "Watching for trucks");
+          if (!visit) setStatus(hit ? `${hit.plate} in view` : "");
         } catch (e) { if (!stopped) setProblem((e as Error).message); await new Promise((f) => setTimeout(f, 2000)); }
-        await new Promise((f) => setTimeout(f, 120));
+        await new Promise((f) => setTimeout(f, Math.max(150, EVERY_MS - (Date.now() - began))));
       }
     }
     void loop();
     return () => {
       stopped = true;
       finish(); // don't lose a truck that was already read
-      reader.close(); readerRef.current = null; setReady(false); setRead(null);
+      reader.close(); setStatus(""); setReady(false); setRead(null);
       document.removeEventListener("visibilitychange", keepAwake); void lock?.release();
     };
   }, [running, add, expectDump, sendDump]);
@@ -279,51 +301,52 @@ export function AutoGate({ siteParam }: { siteParam?: string }) {
   return (
     <div className="space-y-4">
       <h1 className="text-3xl">Gate Camera</h1>
-      <Field label="Site"><Select value={site} onChange={(e) => { halt(); setSiteId(e.target.value); localStorage.setItem("lunar-gate-site", e.target.value); }} options={data.sites.map((s) => ({ value: s.id, label: s.camera_label ? `${s.name} (${s.camera_label})` : s.name }))} /></Field>
-      {capture ? <ConfirmScan capture={capture} site={siteRow!} vehicles={data.vehicles} onClose={(saved) => {
-        if (saved) { expectDump({ id: saved.loadId, plate: saved.plateNumber, needMaterial: false }); booked.set(saved.plateNumber, Date.now()); add({ plate: saved.plateNumber, ok: true, loadId: saved.loadId, text: `${saved.challanNo}: ${n1(saved.brass)} brass of ${saved.material}` }); }
-        setCapture(null); paused.current = false; void recent.reload();
-      }} /> : watched && !on ? null : (
-        <div className="bracket relative overflow-hidden rounded-sm border border-line bg-black text-white" style={{ aspectRatio: `${frame.w} / ${frame.h}` }}>
-          {source === "cctv"
-            // eslint-disable-next-line @next/next/no-img-element -- live camera stream
-            ? showCctv && <img key={cctv!.try} ref={setImage} src={`/api/cameras/${site}/stream?n=${cctv!.try}`} alt={`Live view of ${siteRow!.name} gate`} className="absolute inset-0 size-full object-contain" onError={() => {
-              setCctv(null);
-              api(`/api/cameras/${site}/stream`).catch((e: Error) => setCctvError(e.message));
-            }} />
-            : <video ref={setVideo} autoPlay playsInline muted className="absolute inset-0 size-full object-contain" />}
-          {!on && <div className="absolute inset-0 grid place-items-center p-6"><Button kind="primary" className="min-h-14 px-6 text-lg" onClick={() => open()}><Camera size={22} /> Start camera</Button></div>}
-          {on && read && <div className="absolute border-2 border-accent" style={{ left: `${(read.box.x / frame.w) * 100}%`, top: `${(read.box.y / frame.h) * 100}%`, width: `${(read.box.w / frame.w) * 100}%`, height: `${(read.box.h / frame.h) * 100}%` }} />}
-          {on && <p role="status" className="absolute bottom-2 left-2 rounded-sm bg-black/80 px-2 py-1 font-mono text-sm">{ready ? status : "Loading the plate reader"}</p>}
+      <Card title="Connect camera" action={<MonitorPill site={siteRow!} here={running} />}>
+        <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <Field label="Site"><Select value={site} onChange={(e) => { halt(); setSiteId(e.target.value); localStorage.setItem("lunar-gate-site", e.target.value); }} options={data.sites.map((s) => ({ value: s.id, label: s.camera_label ? `${s.name} (${s.camera_label})` : s.name }))} /></Field>
+          <Field label="Camera stream address"><Input value={address} onChange={(e) => setTyped({ site, url: e.target.value })} placeholder="http://192.168.1.5:8080/video" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} className="font-mono" /></Field>
+          <Button type="submit" busy={saving} kind={url ? "plain" : "primary"}><Link2 size={17} /> {saving ? "Connecting…" : "Connect & Save to Site"}</Button>
+        </form>
+        <details className="mt-3"><summary className="min-h-9 text-sm text-muted">Which address do I use?</summary><CameraHelp /></details>
+        <div className="mt-4">
+          {scanning && on ? <Button className="min-h-14 w-full text-lg" onClick={halt}><Square size={18} /> Stop</Button>
+            : <Button kind="primary" className="min-h-14 w-full text-lg" disabled={saving || (!on && !address.trim())} onClick={() => void begin()}><ScanLine size={22} /> Start Live Auto-Scan</Button>}
         </div>
-      )}
+        {!on && <p className="mt-2 text-center"><button type="button" className="min-h-9 text-xs text-muted hover:text-ink hover:underline" onClick={() => { setProblem(""); void start(onPhone() ? "phone" : "laptop"); }}>Use local camera</button></p>}
+      </Card>
+      {watched && !on && <Banner tone="ok">The camera bridge is already scanning this gate. You don&apos;t need to start it here.</Banner>}
       {(camError || cctvError || problem) && <Banner tone="critical">{camError || cctvError || problem}</Banner>}
-      {on && !capture && <>
-        <div className="grid grid-cols-[1fr_auto] gap-2">
-          <Button kind="primary" className="min-h-14 text-lg" busy={scanning} disabled={!ready} onClick={() => void captureNow()}><ScanLine size={20} /> {scanning ? "Reading plate…" : "Capture & Scan Plate"}</Button>
-          <Button className="min-h-14" onClick={halt}><Square size={16} /> Stop</Button>
+      {on && <div>
+        <div className="bracket relative overflow-hidden rounded-sm border border-line bg-black text-white" style={{ aspectRatio: `${frame.w} / ${frame.h}` }}>
+          {showCctv
+            // eslint-disable-next-line @next/next/no-img-element -- live camera stream
+            ? <img key={cctv.try} ref={setImage} src={`/api/cameras/${site}/stream?n=${cctv.try}`} alt={`Live view of ${siteRow!.name} gate`} className="absolute inset-0 size-full object-contain" onError={() => void lost(cctv.try)} />
+            : <video ref={setVideo} autoPlay playsInline muted className="absolute inset-0 size-full object-contain" />}
+          {read && <div className="absolute border-2 border-accent" style={{ left: `${(read.box.x / frame.w) * 100}%`, top: `${(read.box.y / frame.h) * 100}%`, width: `${(read.box.w / frame.w) * 100}%`, height: `${(read.box.h / frame.h) * 100}%` }} />}
+          {running && <p role="status" className="absolute bottom-2 left-2 flex items-center gap-2 rounded-sm bg-black/80 px-2 py-1 font-mono text-sm">
+            <span className="relative flex size-2.5"><span className="absolute inline-flex size-full rounded-full bg-ok opacity-75 motion-safe:animate-ping" /><span className="relative inline-flex size-2.5 rounded-full bg-ok" /></span>
+            {ready ? `Scanning live...${status && ` ${status}`}` : "Loading the plate reader"}</p>}
         </div>
-        {waiting.map((d) => <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-sm border border-line bg-card px-4 py-2.5"><Plate>{d.plate}</Plate><span className="flex-1 text-muted">Dump photo is taken when the truck leaves</span>
-          <Button small onClick={() => { const shot = grab(view.current); if (shot) void sendDump(d, shot).then(() => recent.reload()); }}><Camera size={16} /> Take it now</Button></div>)}
-      </>}
-      <Card title="Recent Site Entries" action={<MonitorPill site={siteRow!} here={on} />}>
+        <p className="mt-2 text-sm text-muted">For best accuracy, use bold printed black-on-yellow plates with good lighting.</p>
+      </div>}
+      {running && waiting.map((d) => <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-sm border border-line bg-card px-4 py-2.5"><Plate>{d.plate}</Plate><span className="flex-1 text-muted">Dump photo is taken when the truck leaves</span></div>)}
+      <Card title="Recent Site Entries" >
         {!entries.length ? <p className="text-muted">No trucks yet.</p> : (
           <ul aria-live="polite" className="divide-y divide-line">{entries.map((e) => (
             <li key={e.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
               <Plate>{e.plate}</Plate>
-              <span className="flex min-w-0 flex-1 items-center gap-2">{!e.ok && <TriangleAlert size={17} className="shrink-0 text-warn" />}<span className="min-w-0">{e.text}</span></span>
+              <span className="flex min-w-0 flex-1 basis-44 items-center gap-2">{!e.ok && <TriangleAlert size={17} className="shrink-0 text-warn" />}<span className="min-w-0">{e.text}</span></span>
               <span className="ml-auto text-sm text-muted">{fmtDateTime(e.at)}</span>
               {e.loadId && <Button small kind="quiet" aria-label={`Challan for ${e.plate}`} onClick={() => setViewing({ id: e.loadId!, challan_no: e.challan ?? "" })}><Eye size={16} /></Button>}
             </li>))}</ul>
         )}
       </Card>
       {viewing && <ChallanViewer load={viewing} site={siteRow?.name} onClose={() => setViewing(null)} />}
-      {on && <details className="rounded-sm border border-line bg-card">
+      {running && ((stream && cameras.length > 1) || trained > 0) && <details className="rounded-sm border border-line bg-card">
         <summary className="min-h-11 px-4 py-2.5 font-medium">Gate settings</summary>
         <div className="grid gap-4 border-t border-line p-4">
-          {stream && cameras.length > 1 && <Field label="Switch camera"><Select value={current} onChange={(e) => void start(source, e.target.value)} options={cameras.map((c, i) => ({ value: c.deviceId, label: c.label || `Camera ${i + 1}` }))} /></Field>}
+          {stream && cameras.length > 1 && <Field label="Switch camera"><Select value={current} onChange={(e) => void start(onPhone() ? "phone" : "laptop", e.target.value)} options={cameras.map((c, i) => ({ value: c.deviceId, label: c.label || `Camera ${i + 1}` }))} /></Field>}
           {trained > 0 && <Field label="Wait for the material to be visible" hint="After this, the truck's usual material is used."><Select value={String(wait)} onChange={(e) => setWait(Number(e.target.value))} options={[{ value: "10", label: "10 seconds" }, { value: "20", label: "20 seconds" }, { value: "60", label: "1 minute" }, { value: "180", label: "3 minutes" }]} /></Field>}
-          {!demo && <Field label="Same truck can be booked again after"><Select value={String(gap)} onChange={(e) => setGap(Number(e.target.value))} options={[1, 5, 10, 20, 30, 60].map((m) => ({ value: String(m), label: m === 1 ? "1 minute" : `${m} minutes` }))} /></Field>}
         </div>
       </details>}
     </div>

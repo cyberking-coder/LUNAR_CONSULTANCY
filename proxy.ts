@@ -39,7 +39,6 @@ export async function proxy(request: NextRequest) {
   };
   if (!signedIn && pathname.startsWith("/api/") && !PUBLIC_ROUTES.has(pathname)) return NextResponse.json({ error: "Please sign in." }, { status: 401 });
   if (!signedIn && pathname !== "/login" && !PUBLIC_ROUTES.has(pathname)) return redirect("/login");
-  if (signedIn && pathname === "/login") return redirect("/");
   return response;
 }
 

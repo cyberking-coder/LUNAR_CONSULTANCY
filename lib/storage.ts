@@ -1,7 +1,7 @@
 import "server-only";
 import { adminDb } from "@/lib/supabase/server";
 import { billPdf, challanPdf, excavatorChallanPdf, type Issuer, type Picture } from "@/lib/pdf";
-import type { Bill, Client, Company, Doc, ExcavatorDay, Load, Site } from "@/lib/types";
+import type { Bill, Client, Company, Doc, ExcavationLoad, ExcavatorDay, Load, Site } from "@/lib/types";
 
 export const BUCKET = "erp-files";
 type Db = ReturnType<typeof adminDb>;
@@ -54,8 +54,33 @@ export async function generateChallan(db: Db, company: number, loadId: string): 
     load.vehicle_id ? db.from("vehicles").select("capacity_brass").eq("id", load.vehicle_id).maybeSingle() : null,
   ]);
   const path = filePath(company, "challans", `${load.challan_no}.pdf`);
-  await saveFile(db, company, "challan", path, `${load.challan_no} · ${load.plate} · ${load.material}`, challanPdf(issuer, load, vehicle?.data?.capacity_brass ?? load.brass, site, site.clients, entry, dump));
+  await saveFile(db, company, "challan", path, `${load.challan_no} · ${load.plate} · ${load.material}`, challanPdf(issuer, {
+    way: "in", no: load.challan_no, at: load.entry_at, plate: load.plate, capacity: vehicle?.data?.capacity_brass ?? load.brass, brass: load.brass, material: load.material, photos: [entry, dump],
+  }, site, site.clients));
   const up = await db.from("material_loads").update({ challan_path: path }).eq("id", loadId);
+  if (up.error) throw new Error(up.error.message);
+  return path;
+}
+
+/** Name of the murrum in this company's material list */
+export async function murrumName(db: Db, company: number): Promise<string> {
+  const { data } = await db.from("material_rates").select("material").eq("company_id", company).eq("kind", "excavation").order("material").limit(1).maybeSingle();
+  return data?.material ?? "Murrum / Mud";
+}
+
+/** Challan of one truck of murrum leaving the site (CH-EX-00001), with its loading and exit photos. */
+export async function generateExcavationChallan(db: Db, company: number, tripId: string): Promise<string | null> {
+  const { data: t } = await db.from("excavation_loads").select("*, sites(*, clients(*))").eq("id", tripId).eq("company_id", company).maybeSingle<ExcavationLoad & { sites: Site & { clients: Client | null } }>();
+  if (!t) return null;
+  const [issuer, material, loading, exit, vehicle] = await Promise.all([
+    getIssuer(db, company), murrumName(db, company), readPicture(db, t.loading_snapshot_url), readPicture(db, t.exit_snapshot_url),
+    db.from("vehicles").select("capacity_brass").eq("company_id", company).eq("plate_key", t.plate.replace(/[^A-Z0-9]/gi, "").toUpperCase()).maybeSingle(),
+  ]);
+  const path = filePath(company, "challans", `${t.challan_no}.pdf`);
+  await saveFile(db, company, "challan", path, `${t.challan_no} · ${t.plate} · ${material}`, challanPdf(issuer, {
+    way: "out", no: t.challan_no, at: t.exit_at, plate: t.plate, capacity: vehicle.data?.capacity_brass ?? t.brass, brass: t.brass, material, photos: [loading, exit],
+  }, t.sites, t.sites.clients));
+  const up = await db.from("excavation_loads").update({ challan_path: path }).eq("id", tripId);
   if (up.error) throw new Error(up.error.message);
   return path;
 }

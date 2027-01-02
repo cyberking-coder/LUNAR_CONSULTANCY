@@ -4,7 +4,7 @@ A Python program that watches every site camera in the background. **No browser 
 
 | It does | How |
 | --- | --- |
-| Books each truck | Reads the number plate (EasyOCR, whole picture) and ignores the same plate for 60 seconds |
+| Books each truck | Reads the number plate (EasyOCR, also on two lines; dim or uneven pictures are cleaned up first) and ignores the same plate for 60 seconds |
 | Recognises the material | Compares the yard before and after the truck, and matches the new pile with your Material Photos |
 | Takes both challan photos | The plate when the truck comes in, and the material once it has dumped and left. An unknown truck shows a pop-up in the ERP |
 | Times the excavator | YOLO + ByteTrack find the machine. Movement inside its own box for 2 seconds means WORKING, stillness means IDLE. Passing trucks are left out |

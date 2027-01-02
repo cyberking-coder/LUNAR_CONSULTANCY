@@ -38,9 +38,11 @@ Next.js 16, TypeScript, Tailwind CSS, Supabase, Framer Motion, Leaflet with Open
 
    | Option | What it does |
    | --- | --- |
-   | Sign In | User ID and password. The device stays signed in until Sign Out. |
+   | Sign In | User ID or email, and password. The device stays signed in until Sign Out. |
    | Create Account | Sets up a new company with its own empty workspace, then opens Company Profile. |
-   | Live Demo | Opens a private sample workspace (3 sites, 4 trucks, challans, bills). Removed after a day. Real accounts are never touched. |
+   | Live Demo | Opens a private sample workspace (Sites A, B and C with November and December 2026). Removed after a day. Real accounts are never touched. |
+
+**Sample records in your own account (optional).** Run `supabase/seed-nov-dec-2026.sql` in the SQL Editor to add challans, excavator hours, bills and payments for 1-30 November and 1-31 December 2026. They can be edited like any other record. Running it again changes nothing.
 
 Each company sees only its own data. Anyone who can open your ERP address can create an account.
 
@@ -66,15 +68,19 @@ Then open `https://<laptop-ip>:3000` on the phone and accept the certificate war
 
 ## Gate camera
 
-Each site has one camera, saved once under **Edit site > Site camera**. There are two ways to use it:
+Each site has one camera, saved once with **Connect Camera** on the site's Material & Gate tab, or on the Gate Camera page. On an Android phone, the IP Webcam app gives `http://<phone-ip>:8080/video` and DroidCam gives `http://<phone-ip>:4747/video`. There are two ways to use it:
 
 - **In the background:** the [camera bridge](anpr-bridge/README.md) watches every saved camera, with no browser open. It also times excavators.
-- **In the browser:** open **Gate Camera**, choose the site and tap **Start camera**. It uses the site's `http://` stream if there is one, otherwise this device's camera. Trucks are booked while the page is open, or use **Capture & Scan Plate** to check one first. No Python is needed.
+- **In the browser:** open **Gate Camera**, choose the site, enter its camera address and tap **Connect & Save to Site**, then **Start Live Auto-Scan**. A picture is checked about every 2 seconds and trucks are booked by themselves while the page is open. This device's own camera opens only if you tap **Use local camera**. Addresses that start with `rtsp://` can't be shown by a browser; the camera bridge reads those. No Python is needed for the rest.
+
+The same truck is ignored until it has been out of sight for 60 seconds. Point the camera so that it sees trucks coming in, not leaving, or a truck can be booked again on its way out. Use bold printed black-on-yellow plates with good light.
 
 Each delivery gets two photos, stamped with date, time (IST) and site, and printed side by side on the challan:
 
 1. **Entry Proof:** the truck with its number plate.
 2. **Dump Proof:** the material, taken by itself when the truck has left. If it is missing the challan says **Pending Capture**; open the challan under **Documents > Auto-Challans** and tap **Add photo**.
+
+**Missed a truck?** Use the small **+ Missed entry** link under the site's loads.
 
 **Unknown truck:** a pop-up shows its photo and plate. Correct the plate if it was misread, then tap **Ignore**, or **Add Vehicle** and enter the capacity. The delivery then carries on with the photos already taken.
 
@@ -89,6 +95,8 @@ The quantity is the truck's capacity from Vehicle Details. It is not measured.
 Each site is **Material Supply Only**, **Excavation Only** or **Both**, and shows only what it needs.
 
 On the **Excavator** tab set the size, attachment, operator and hourly rate. Each day worked becomes a daily challan with hours and no prices. Correct the hours in the table, or add a day by hand. The hours go into that site's monthly bill by themselves; today's wait until tomorrow.
+
+For each truck of murrum leaving, choose the truck, take the loading and exit photos and tap **Make outgoing challan**. It gets its own number (`CH-EX-00001`) and a PDF with both photos and no prices, and goes into the site's monthly bill.
 
 ## GPS
 
@@ -110,7 +118,9 @@ The address search uses Photon (OpenStreetMap) and needs no key. It receives onl
 
 ## Monthly bills
 
-**Documents > Bills**, or **Monthly bill** on a site. Choose the site and month: every truck challan and excavator day that isn't billed yet is listed. Correct anything in the table, then **Save & Print** or **Download PDF**. Saved invoices can be edited again. Trips you delete from an invoice become unbilled.
+**Documents > Bills / Invoices**. Choose the site and month: every truck challan, outgoing murrum challan and excavator day from the 1st to the last day that isn't billed yet is listed. Correct anything in the table, then **Save & Print** or **Download PDF**. Saved invoices can be edited again. Trips you delete from an invoice become unbilled.
+
+**Payments** are recorded under **Clients > Record Payment**, for one bill or for the total balance (oldest bills first), as Cash, RTGS (with UTR number) or Cheque (with cheque number). The pending balance and the status of each bill follow by themselves. Correct or delete a payment in the client's Payment History.
 
 ## Changing names, logins and lists
 

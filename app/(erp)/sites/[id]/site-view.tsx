@@ -2,12 +2,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, ReceiptIndianRupee, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import { ExcavatorTab } from "@/components/excavator-tab";
 import { GateTab } from "@/components/gate-tab";
 import { q, qWrite, useData } from "@/components/hooks";
 import { SiteForm } from "@/components/site-form";
-import { Badge, btnClass, Button, Card, Confirm, Empty, Modal, PageShell, Progress, Stat, Tabs, Waiting } from "@/components/ui";
+import { Badge, Button, Card, Confirm, Empty, Modal, PageShell, Progress, Stat, Tabs, Waiting } from "@/components/ui";
 import { m3ToBrass, pitVolumeM3, SQFT_PER_SQM } from "@/lib/domain";
 import { fmtDate, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
@@ -45,7 +45,7 @@ export function SiteView({ id }: { id: string }) {
   return (
     <PageShell title={site.name} wide
       sub={<span className="flex flex-wrap items-center gap-2">{clients.find((c) => c.id === site.client_id)?.name ?? "No client linked"}<Badge tone={site.status === "Active" ? "ok" : site.status === "On Hold" ? "warning" : "unknown"}>{site.status}</Badge><Badge icon={false}>{site.site_type}</Badge></span>}
-      action={<span className="flex flex-wrap gap-2"><Link href={`/documents/invoice?site=${id}`} className={btnClass("plain")}><ReceiptIndianRupee size={16} /> Monthly bill</Link><Button onClick={() => setEditing(true)}><Pencil size={16} /> Edit site</Button><Button kind="quiet" onClick={() => setDeleting(true)} aria-label="Delete site"><Trash2 size={18} /></Button></span>}>
+      action={<span className="flex flex-wrap gap-2"><Button onClick={() => setEditing(true)}><Pencil size={16} /> Edit site</Button><Button kind="quiet" onClick={() => setDeleting(true)} aria-label="Delete site"><Trash2 size={18} /></Button></span>}>
       <Tabs label="Site sections" value={tab} onChange={setTab} tabs={tabs} />
 
       {tab === "overview" && (

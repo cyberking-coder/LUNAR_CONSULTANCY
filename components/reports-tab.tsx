@@ -2,10 +2,11 @@
 import { useState } from "react";
 import { Archive, Download, Eye, FileDown } from "lucide-react";
 import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { bytes, fmtDateTime, fmtMonth, n1, shortDuration, thisMonth } from "@/lib/format";
+import { bytes, fmtDateTime, fmtMonth, fmtPeriod, n1, shortDuration, thisMonth } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { Doc, LogStats, MonthlyReport, Site } from "@/lib/types";
 import { api, q, useData } from "./hooks";
+import { useLatestMonth } from "./latest-month";
 import { useMaterials } from "./materials";
 import { useToast } from "./providers";
 import { ActionButton, btnClass, Button, Card, Empty, Field, Input, Modal, Select, Stat, Table, Waiting } from "./ui";
@@ -33,11 +34,13 @@ function Bars({ rows, unit, label }: { rows: { name: string; value: number; colo
 export function ReportsTab() {
   const { color } = useMaterials();
   const toast = useToast();
-  const [month, setMonth] = useState(thisMonth);
+  const latest = useLatestMonth();
+  const [chosen, setMonth] = useState("");
+  const month = chosen || latest;
   const [site, setSite] = useState("");
   const [purging, setPurging] = useState(false);
   const sites = useData("report-sites", () => q<Pick<Site, "id" | "name">[]>(db().from("sites").select("id, name").order("created_at")));
-  const { data: r, error, reload } = useData(`report-${month}-${site}`, () => q<MonthlyReport>(db().rpc("monthly_report", { p_month: `${month}-01`, p_site: site || null })));
+  const { data: r, error, reload } = useData(`report-${month}-${site}`, async () => month ? q<MonthlyReport>(db().rpc("monthly_report", { p_month: `${month}-01`, p_site: site || null })) : null);
   const files = useData("report-files", () => q<Doc[]>(db().from("documents").select("*").in("kind", ["monthly-report", "archive"]).order("created_at", { ascending: false }).limit(50)));
 
   const run = r ? r.working_seconds + r.idle_seconds : 0;
@@ -45,12 +48,13 @@ export function ReportsTab() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="w-44"><Field label="Month"><Input type="month" defaultValue={month} max={thisMonth()} placeholder="2026-12" onChange={(e) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)) setMonth(e.target.value); }} /></Field></div>
+        <div className="w-44"><Field label="Month"><Input type="month" key={chosen ? "chosen" : latest} defaultValue={month} max={thisMonth()} placeholder="2026-12" onChange={(e) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)) setMonth(e.target.value); }} /></Field></div>
         <div className="w-60"><Field label="Site"><Select value={site} onChange={(e) => setSite(e.target.value)} options={[{ value: "", label: "All sites" }, ...(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))]} /></Field></div>
         <span className="flex-1" />
         <Button onClick={() => setPurging(true)}><Archive size={18} /> Archive & Purge Raw Logs</Button>
         <ActionButton kind="primary" disabled={!r} action={async () => { await api("/api/reports/monthly", "POST", { month, siteId: site || undefined }); await files.reload(); toast(`${fmtMonth(month)} report saved below`); }}><FileDown size={18} /> Export Monthly PDF Report</ActionButton>
       </div>
+      {month && <p className="text-muted">{fmtPeriod(month)}</p>}
       {!r ? <Waiting error={error} retry={reload} /> : <>
         <dl className="grid grid-cols-2 gap-3 md:grid-cols-4 [&>div]:bg-card">
           <Stat label="Material delivered" value={`${n1(r.materials.reduce((a, m) => a + m.brass, 0))} brass`} />

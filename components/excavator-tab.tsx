@@ -1,17 +1,18 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pause, Play, Plus, RotateCcw, Truck, Undo2, Zap } from "lucide-react";
+import { Pause, Play, Plus, RotateCcw, Zap } from "lucide-react";
 import { m3ToBrass, pitVolumeM3, thresholds } from "@/lib/domain";
-import { duration, fmtDate, fmtDateTime, n1, shortDuration } from "@/lib/format";
+import { duration, fmtDate, n1, shortDuration } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
-import type { CameraSlot, ExcavationLoad, Machine, MachineState, Site, SiteProgress, Vehicle } from "@/lib/types";
+import type { CameraSlot, Machine, MachineState, Site, SiteProgress, Vehicle } from "@/lib/types";
 import { ExcavatorDays } from "./excavator-days";
+import { OutgoingForm, OutgoingTrips } from "./outgoing-trips";
 import { ExcavatorView } from "./excavator-view";
 import { CctvSlot, type Motion } from "./cctv-slot";
 import { q, qWrite, useData, useNow } from "./hooks";
 import { MonitorPill } from "./monitor-pill";
 import { useIsDemo, useToast } from "./providers";
-import { ActionButton, Badge, Banner, Button, Card, Field, Form, Input, Modal, NumberInput, Plate, Progress, Select, Stat, Waiting } from "./ui";
+import { ActionButton, Badge, Banner, Button, Card, Field, Form, Input, Modal, NumberInput, Progress, Select, Stat, Waiting } from "./ui";
 
 const SHIFT_HOURS = 8;
 const SIZES = ["70", "110", "210", "300"];
@@ -20,13 +21,12 @@ export function ExcavatorTab({ site, progress, onChange }: { site: Site; progres
   const [selected, setSelected] = useState("");
   const [adding, setAdding] = useState(false);
   const { data, error, reload } = useData(`exc-${site.id}`, async () => {
-    const [machines, slots, trucks, vehicles] = await Promise.all([
+    const [machines, slots, vehicles] = await Promise.all([
       q<Machine[]>(db().from("machines").select("*").eq("site_id", site.id).order("name")),
       q<CameraSlot[]>(db().from("camera_slots").select("*").eq("site_id", site.id).eq("kind", "excavator").order("camera_id")),
-      q<ExcavationLoad[]>(db().from("excavation_loads").select("*").eq("site_id", site.id).order("exit_at", { ascending: false }).limit(8)),
       q<Vehicle[]>(db().from("vehicles").select("*").order("created_at")),
     ]);
-    return { machines, slots, trucks, vehicles };
+    return { machines, slots, vehicles };
   }, 4000);
   if (!data) return <Waiting error={error} retry={reload} />;
   const machine = data.machines.find((m) => m.id === selected) ?? data.machines[0];
@@ -38,7 +38,7 @@ export function ExcavatorTab({ site, progress, onChange }: { site: Site; progres
         {data.machines.length > 1 && <Field label="Excavator"><Select value={machine?.id} onChange={(e) => setSelected(e.target.value)} options={data.machines.map((m) => ({ value: m.id, label: m.name }))} /></Field>}
         <Button small onClick={() => setAdding(true)} className="ml-auto"><Plus size={16} /> Add excavator</Button>
       </div>
-      {machine && <Monitor key={machine.id} site={site} progress={progress} machine={machine} machines={data.machines} slots={data.slots} trucks={data.trucks} vehicles={data.vehicles} refresh={refresh} />}
+      {machine && <Monitor key={machine.id} site={site} progress={progress} machine={machine} machines={data.machines} slots={data.slots} vehicles={data.vehicles} refresh={refresh} />}
       <Modal title="Add excavator" open={adding} onClose={() => setAdding(false)}>
         <Form submit="Add excavator" onSubmit={async (f) => { await q(db().from("machines").insert({ site_id: site.id, name: f.get("name"), operator: f.get("operator") })); setAdding(false); reload(); }}>
           <Field label="Machine"><Input name="name" required placeholder="Tata Hitachi EX 200" /></Field>
@@ -49,14 +49,13 @@ export function ExcavatorTab({ site, progress, onChange }: { site: Site; progres
   );
 }
 
-function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles, refresh }: {
-  site: Site; progress: SiteProgress; machine: Machine; machines: Machine[]; slots: CameraSlot[]; trucks: ExcavationLoad[]; vehicles: Vehicle[]; refresh: () => Promise<void>;
+function Monitor({ site, progress, machine: m, machines, slots, vehicles, refresh }: {
+  site: Site; progress: SiteProgress; machine: Machine; machines: Machine[]; slots: CameraSlot[]; vehicles: Vehicle[]; refresh: () => Promise<void>;
 }) {
   const now = useNow();
   const toast = useToast();
   const demo = useIsDemo();
   const [auto, setAuto] = useState(false);
-  const [plate, setPlate] = useState(vehicles[0]?.plate ?? "");
 
   // ---- live counters: closed sessions + the running one
   const running = (x: Machine, state: MachineState) => (x.state === state ? Math.max(0, (now - Date.parse(x.state_since)) / 1000) : 0);
@@ -114,7 +113,6 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
 
   const taskSecs = m.task_seconds + (m.task_started_at ? Math.max(0, (now - Date.parse(m.task_started_at)) / 1000) : 0);
   const update = async (patch: Partial<Machine>) => { await qWrite(db().from("machines").update(patch).eq("id", m.id).select("id")); await refresh(); };
-  const truck = vehicles.find((v) => v.plate === plate);
 
   return (
     <>
@@ -154,16 +152,7 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
         <Card title="Murrum / mud going out">
           <div className="mb-2 flex items-baseline justify-between gap-2"><p><span className="font-mono text-3xl font-semibold tabular-nums">{n1(left)}</span> <span className="text-muted">brass left of {n1(pit)}</span></p><p className="text-muted">{progress.excavation_trips} trucks</p></div>
           <Progress label="Murrum removed" value={progress.excavated_brass} max={pit} />
-          <div className="mt-4 flex items-end gap-2">
-            <div className="min-w-0 flex-1"><Field label="Truck leaving"><Select value={plate} onChange={(e) => setPlate(e.target.value)} options={vehicles.map((v) => ({ value: v.plate, label: `${v.plate} · ${n1(v.capacity_brass)} brass` }))} /></Field></div>
-            <ActionButton kind="primary" disabled={!truck} action={async () => { await q(db().from("excavation_loads").insert({ site_id: site.id, machine_id: m.id, plate, brass: truck!.capacity_brass })); await refresh(); }}><Truck size={18} /> Count truck</ActionButton>
-          </div>
-          <ul className="mt-4 divide-y divide-line">
-            {trucks.slice(0, 4).map((t, i) => (
-              <li key={t.id} className="flex items-center gap-3 py-2"><Plate>{t.plate}</Plate><span className="tabular-nums">{n1(t.brass)} brass</span><span className="ml-auto text-sm text-muted">{fmtDateTime(t.exit_at)}</span>
-                {i === 0 && !t.bill_id && <ActionButton small kind="quiet" aria-label={`Undo ${t.plate}`} action={async () => { await qWrite(db().from("excavation_loads").delete().eq("id", t.id).select("id")); await refresh(); }}><Undo2 size={16} /></ActionButton>}</li>
-            ))}
-          </ul>
+          {site.status === "Active" ? <OutgoingForm siteId={site.id} machineId={m.id} vehicles={vehicles} onDone={refresh} /> : <p className="mt-4 text-muted">This site is {site.status.toLowerCase()}. Set it to Active to make outgoing challans.</p>}
         </Card>
 
         <Card title="Work rate forecast">
@@ -186,6 +175,7 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
           </div>
         </Card>
 
+        <Card title="Outgoing murrum challans" className="lg:col-span-2"><OutgoingTrips key={progress.excavation_trips} site={site.id} onChange={() => void refresh()} /></Card>
         <ExcavatorDays machine={m} />
       </div>
     </>

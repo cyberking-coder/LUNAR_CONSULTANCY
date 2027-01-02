@@ -14,7 +14,7 @@ import type { Load } from "@/lib/types";
  * The dump photo is usually sent a little later: PATCH /api/material-logs/<loadId>/dump-proof.
  * ageSeconds: how long ago the plate was read. snapshotBase64, the older name of the entry photo, still works.
  * A plate that isn't in Vehicle Details answers 422 with a scanId and raises a pop-up in the ERP.
- * Signed-in users may also send { brass, source }.
+ * Signed-in users may also send { brass, source, entryAt }. entryAt is for a truck that was missed earlier, up to 62 days back.
  */
 export async function POST(request: Request) {
   const key = request.headers.get("x-api-key");
@@ -42,7 +42,12 @@ export async function POST(request: Request) {
   const entry = readPhoto(body.entrySnapshotBase64 ?? body.snapshotBase64, "entrySnapshotBase64"), dump = readPhoto(body.dumpSnapshotBase64, "dumpSnapshotBase64");
   if (typeof entry === "string") return fail(400, entry);
   if (typeof dump === "string") return fail(400, dump);
-  const at = takenAt(body.ageSeconds);
+  let at = takenAt(body.ageSeconds);
+  if (userId && body.entryAt) {
+    const t = Date.parse(String(body.entryAt));
+    if (!(t <= Date.now() + 60_000 && t > Date.now() - 62 * 86_400_000)) return fail(400, "The entry time must be in the last 62 days.");
+    at = new Date(Math.min(t, Date.now())).toISOString();
+  }
 
   const db = adminDb();
   if (material) {

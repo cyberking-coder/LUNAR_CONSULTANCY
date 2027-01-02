@@ -31,5 +31,5 @@ export function invoiceArgs(b: Record<string, unknown> | null) {
 
 export const invoiceError = (e: { code?: string; message: string }): [number, string] =>
   e.code === "23505" ? [409, "That invoice number is already used. Choose another one."]
-  : e.code === "23514" ? [409, "The new total is less than the money already received on this invoice. Correct the payment first."]
+  : e.code === "23514" ? [409, "The new total is less than the money already received on this invoice. Correct the payment on the Clients page first."]
   : e.code === "P0001" ? [409, e.message] : [500, e.message];

@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   // Signed in as this company's user, so security rules decide whether the file is theirs.
   const mine = await userDb(), is = (...columns: string[]) => columns.map((c) => `${c}.eq."${path}"`).join(",");
   const found = path.startsWith("snapshots/")
-    ? await Promise.all([mine.from("material_loads").select("id").or(is("entry_snapshot_url", "dump_snapshot_url", "snapshot_path")).limit(1), mine.from("unregistered_scans").select("id").or(is("entry_snapshot_url", "dump_snapshot_url")).limit(1)])
+    ? await Promise.all([mine.from("material_loads").select("id").or(is("entry_snapshot_url", "dump_snapshot_url", "snapshot_path")).limit(1), mine.from("unregistered_scans").select("id").or(is("entry_snapshot_url", "dump_snapshot_url")).limit(1), mine.from("excavation_loads").select("id").or(is("loading_snapshot_url", "exit_snapshot_url")).limit(1)])
     : path.startsWith("vehicle-docs/") ? [await mine.from("vehicle_documents").select("id").eq("file_path", path).limit(1)]
     : [await mine.from("documents").select("id").eq("path", path).limit(1)];
   if (!found.some((f) => f.data?.length)) return fail(404, "File not found.");

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Camera, Download, Eye } from "lucide-react";
+import { PROOF_TITLES } from "@/lib/domain";
 import { fmtDateTime, n1 } from "@/lib/format";
 import { fileUrl, photoToJpeg } from "@/lib/photo";
 import { db } from "@/lib/supabase/client";
@@ -32,8 +33,8 @@ export function ChallanViewer({ load, site, onClose }: { load: Pick<Load, "id" |
           {site && <div className="min-w-0"><dt className="text-xs text-muted">Site</dt><dd>{site}</dd></div>}
         </dl>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Proof title="1. Entry Proof (Plate & Time)" path={entry} />
-          <Proof title="2. Dump Proof (Material & Time)" path={l.dump_snapshot_url}>
+          <Proof title={PROOF_TITLES.in[0]} path={entry} />
+          <Proof title={PROOF_TITLES.in[1]} path={l.dump_snapshot_url}>
             <label className={`${btnClass("plain", true)} cursor-pointer focus-within:outline-2 focus-within:outline-accent`}><Camera size={16} /> {saving ? "Saving…" : "Add photo"}
               <input type="file" accept="image/*" capture="environment" className="sr-only" disabled={saving} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void addDump(f); }} /></label>
           </Proof>
@@ -47,7 +48,7 @@ export function ChallanViewer({ load, site, onClose }: { load: Pick<Load, "id" |
   );
 }
 
-function Proof({ title, path, children }: { title: string; path: string | null; children?: React.ReactNode }) {
+export function Proof({ title, path, children }: { title: string; path: string | null; children?: React.ReactNode }) {
   return (
     <figure className="min-w-0">
       <figcaption className="mb-1.5 text-sm font-medium">{title}</figcaption>

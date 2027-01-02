@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { areaToBrass, m3ToBrass, pitVolumeM3 } from "@/lib/domain";
+import { areaToBrass, cameraUrl, m3ToBrass, pitVolumeM3 } from "@/lib/domain";
 import { n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import { SITE_TYPES, type Client, type Site } from "@/lib/types";
@@ -36,10 +36,8 @@ export function SiteForm({ site, clients, onSaved }: { site?: Site; clients: Cli
         lat: spot?.lat ?? null, lng: spot?.lng ?? null,
         distance_km: material ? num("distance_km") ?? 0 : site?.distance_km ?? 0,
       };
-      const stream = s("camera_stream_url");
-      if (stream && !/^(https?|rtsp):\/\/\S+$/i.test(stream)) throw new Error("The camera stream address must start with http://, https:// or rtsp://");
       row.camera_label = s("camera_label");
-      row.camera_stream_url = stream;
+      row.camera_stream_url = cameraUrl(s("camera_stream_url"));
       // A saved route drawn between old points is wrong once the site moves.
       if (site && (["lat", "lng"] as const).some((k) => row[k] !== site[k])) row.route = null;
       if (site) await qWrite(db().from("sites").update(row).eq("id", site.id).select("id"));
@@ -60,7 +58,7 @@ export function SiteForm({ site, clients, onSaved }: { site?: Site; clients: Cli
 
       <h3 className="text-lg sm:col-span-2">Site camera</h3>
       <Field label="Camera name"><Input name="camera_label" maxLength={60} defaultValue={site?.camera_label} placeholder="Main gate CCTV" /></Field>
-      <Field label="Stream address" hint="http:// or rtsp:// address of the camera"><Input name="camera_stream_url" defaultValue={site?.camera_stream_url} placeholder="rtsp://192.168.1.64:554/stream1" inputMode="url" spellCheck={false} className="font-mono" /></Field>
+      <Field label="Stream address" hint="http:// or rtsp:// address of the camera"><Input name="camera_stream_url" defaultValue={site?.camera_stream_url} placeholder="http://192.168.1.5:8080/video" inputMode="url" spellCheck={false} className="font-mono" /></Field>
 
       {material && <>
       <h3 className="text-lg sm:col-span-2">Material target</h3>

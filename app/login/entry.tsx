@@ -18,8 +18,9 @@ async function signIn(f: FormData) {
   if (error) throw error;
 }
 
-export function Entry({ next }: { next: string }) {
-  const [step, setStep] = useState<Step>(next === "/" ? "choose" : "signin");
+/** Always opens with all three ways in, also for a device that is signed in already. */
+export function Entry({ next, signedInAs }: { next: string; signedInAs?: string }) {
+  const [step, setStep] = useState<Step>("choose");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const go = (s: Step) => { setError(""); setStep(s); };
@@ -42,6 +43,8 @@ export function Entry({ next }: { next: string }) {
         <button className={card} disabled={busy} onClick={() => go("create")}>{option(Building2, "Create Account", "Set up your company")}</button>
         <button className={card} disabled={busy} aria-busy={busy} onClick={() => void run(() => api("/api/demo", "POST"), "/")}>{option(Play, busy ? "Opening demo…" : "Live Demo", "Look around with sample sites and trucks")}</button>
         {problem}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- a full load, so the saved session is read again */}
+        {signedInAs && <p className="pt-1 text-sm text-[#b6bcc5]">Signed in as <b className="text-ink">{signedInAs}</b>. <a href="/" className="font-semibold text-ink underline underline-offset-2">Continue to Home</a></p>}
       </div>
     );
   }
@@ -55,7 +58,7 @@ export function Entry({ next }: { next: string }) {
       <div className="flex items-center gap-2"><button type="button" onClick={() => go("choose")} aria-label="Back" className="-ml-2 grid size-11 place-items-center rounded text-muted hover:text-ink"><ArrowLeft size={20} /></button><h2 className="text-2xl">{create ? "Create Account" : "Sign In"}</h2></div>
       {create && <Field label="Company name"><Input name="companyName" required maxLength={120} autoComplete="organization" autoFocus /></Field>}
       {create && <Field label="Your name"><Input name="fullName" maxLength={80} autoComplete="name" /></Field>}
-      <Field label="User ID" hint={create ? "3 or more letters or numbers, for example SHIVAM-01" : undefined}><Input name="loginId" required autoFocus={!create} minLength={3} autoComplete="username" autoCapitalize="none" spellCheck={false} /></Field>
+      <Field label={create ? "User ID" : "User ID or email"} hint={create ? "3 or more letters or numbers, for example SHIVAM-01" : undefined}><Input name="loginId" required autoFocus={!create} minLength={3} autoComplete="username" autoCapitalize="none" spellCheck={false} /></Field>
       <Password create={create} />
       {problem}
       <Button type="submit" kind="primary" busy={busy} className="w-full">{busy ? (create ? "Creating your account…" : "Signing in…") : create ? "Create account" : "Sign in"}</Button>

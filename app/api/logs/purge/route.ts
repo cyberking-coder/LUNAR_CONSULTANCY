@@ -59,14 +59,15 @@ export async function POST(request: Request) {
     }
 
     let snapshots = 0;
-    while (b.includeSnapshots === true) {
-      const { data, error } = await db.from("material_loads").select("id, snapshot_path, entry_snapshot_url, dump_snapshot_url").eq("company_id", p.company_id).or("snapshot_path.not.is.null,entry_snapshot_url.not.is.null,dump_snapshot_url.not.is.null").lt("entry_at", cutoff).limit(100);
+    const photos = { material_loads: ["entry_at", "snapshot_path", "entry_snapshot_url", "dump_snapshot_url"], excavation_loads: ["exit_at", "loading_snapshot_url", "exit_snapshot_url"] };
+    for (const [table, [at, ...columns]] of b.includeSnapshots === true ? Object.entries(photos) : []) for (;;) {
+      const { data, error } = await db.from(table).select(["id", ...columns].join()).eq("company_id", p.company_id).or(columns.map((c) => `${c}.not.is.null`).join()).lt(at, cutoff).limit(100).returns<Record<string, string | null>[]>();
       if (error) throw new Error(error.message);
       if (!data.length) break;
-      const files = [...new Set(data.flatMap((r) => [r.snapshot_path, r.entry_snapshot_url, r.dump_snapshot_url]).filter(Boolean))] as string[];
+      const files = [...new Set(data.flatMap((r) => columns.map((c) => r[c])).filter((f) => f !== null))];
       const rm = await db.storage.from(BUCKET).remove(files);
       if (rm.error) throw new Error(rm.error.message);
-      const up = await db.from("material_loads").update({ snapshot_path: null, entry_snapshot_url: null, dump_snapshot_url: null }).in("id", data.map((r) => r.id));
+      const up = await db.from(table).update(Object.fromEntries(columns.map((c) => [c, null]))).in("id", data.map((r) => r.id));
       if (up.error) throw new Error(up.error.message);
       snapshots += files.length;
     }

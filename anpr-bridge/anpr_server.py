@@ -53,6 +53,10 @@ TO_DIGIT = str.maketrans("OQDILZSBG", "000112586")
 TO_LETTER = str.maketrans("012586", "OIZSBG")
 STATES = set("AN AP AR AS BH BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TN TR TS TG UK UP UT WB".split())
 
+# (district digits, series letters) of the rarer plates, most common first
+SHAPES = [(2, 1), (1, 3), (1, 2), (2, 3), (1, 1)]
+CLEAR = 0.85  # at this confidence no second look is needed
+
 
 # ------------------------------------------------------------ plate text
 def find_plate(text: str) -> str | None:
@@ -62,18 +66,23 @@ def find_plate(text: str) -> str | None:
     if bh:
         t = bh.group()
         return f"{t[:2]} BH {t[4:8]} {t[8:]}"
-    # Standard 10-character plates: fix look-alike characters by position.
-    for i in range(len(s) - 9):
-        t = s[i:i + 10]
-        state, dist = t[:2].translate(TO_LETTER), t[2:4].translate(TO_DIGIT)
-        series, num = t[4:6].translate(TO_LETTER), t[6:].translate(TO_DIGIT)
-        if state in STATES and dist.isdigit() and series.isalpha() and num.isdigit():
-            return f"{state} {dist} {series} {num}"
-    # Nine characters: one-letter series, such as MH 12 A 1234.
-    m = re.search(r"([A-Z]{2})(\d{2})([A-Z])(\d{4})(?!\d)", s)
-    if m and m.group(1) in STATES:
-        return " ".join(m.groups())
-    return None
+
+    def at(i: int, shape: tuple[int, int], fix: bool) -> str | None:
+        d, l = shape
+        state, dist, series, num = s[i:i + 2], s[i + 2:i + 2 + d], s[i + 2 + d:i + 2 + d + l], s[i + 2 + d + l:i + 6 + d + l]
+        if fix:
+            state, dist, series, num = state.translate(TO_LETTER), dist.translate(TO_DIGIT), series.translate(TO_LETTER), num.translate(TO_DIGIT)
+        ok = state in STATES and dist.isdigit() and series.isalpha() and num.isdigit() and len(num) == 4
+        return f"{state} {dist.zfill(2)} {series} {num}" if ok else None
+
+    def search(shape: tuple[int, int], fix: bool) -> str | None:
+        return next((hit for i in range(len(s)) if (hit := at(i, shape, fix))), None)
+
+    # Usual plates first, as written and then with look-alike characters corrected by position.
+    # Rarer shapes only as written, or when they are all the text there is. Same rules as lib/domain.ts.
+    delhi = re.search(r"DL\d[A-Z]{3}\d{4}", s)
+    hit = search((2, 2), False) or (at(delhi.start(), (1, 3), False) if delhi else None) or search((2, 2), True)
+    return hit or next((h for x in SHAPES if (h := search(x, False))), None) or next((h for x in SHAPES if len(s) == sum(x) + 6 and (h := at(0, x, True))), None)
 
 
 # --------------------------------------------------------------- reading
@@ -84,32 +93,78 @@ def read_plate(reader, frame: np.ndarray, trucks: list[tuple]) -> tuple[str, flo
     for crop in crops[:2] + [frame]:
         if crop.size == 0:
             continue
-        text, conf = ocr(reader, crop)
-        plate = find_plate(text)
-        if plate:
-            return plate, conf
+        best = None
+        for look in ("plain", "contrast", "binary"):
+            hit, found = ocr(reader, crop, look)
+            if hit and (best is None or rank(hit) > rank(best)):
+                best = hit
+            if (best and rank(best) >= 1 + CLEAR) or (look == "contrast" and not found):
+                break  # clear enough, or nothing written here
+        if best:
+            return best
     return None
 
 
-def ocr(reader, img: np.ndarray) -> tuple[str, float]:
+def rank(hit: tuple[str, float]) -> float:
+    """A plate with all its usual 10 characters beats a shorter one, which may be a part of it."""
+    return hit[1] + (len(hit[0].replace(" ", "")) >= 10)
+
+
+def prepare(gray: np.ndarray, look: str) -> np.ndarray:
+    """Even out the light (CLAHE), remove noise but keep edges (bilateral), then optionally pure black and white."""
+    if look == "plain":
+        return gray
+    img = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gray)
+    img = cv2.bilateralFilter(img, 7, 50, 50)
+    return cv2.adaptiveThreshold(img, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 41, 12) if look == "binary" else img
+
+
+def ocr(reader, img: np.ndarray, look: str = "plain") -> tuple[tuple[str, float] | None, int]:
+    """The plate in a picture with its confidence, and how many pieces of text were found."""
     h, w = img.shape[:2]
     scale = 640 / w if w < 640 else min(1.0, 1280 / w)
     img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
-    parts = reader.readtext(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", paragraph=False)
-    parts = [p for p in parts if p[2] > 0.15]
-    if not parts:
-        return "", 0.0
-    # Reading order: group boxes into rows, then left to right (two-line plates).
-    row_h = max(1.0, float(np.median([p[0][2][1] - p[0][0][1] for p in parts])))
-    parts.sort(key=lambda p: p[0][0][1])
-    rows: list[list] = []
-    for p in parts:
-        if rows and abs(p[0][0][1] - rows[-1][0][0][0][1]) < row_h * 0.6:
-            rows[-1].append(p)
-        else:
-            rows.append([p])
-    ordered = [p for r in rows for p in sorted(r, key=lambda q: q[0][0][0])]
-    return "".join(p[1] for p in ordered), float(np.mean([p[2] for p in ordered]))
+    img = prepare(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), look)
+    parts = []
+    for box, text, conf in reader.readtext(img, allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", paragraph=False):
+        xs, ys = [p[0] for p in box], [p[1] for p in box]
+        if conf > 0.15:
+            parts.append((min(xs), min(ys), max(xs), max(ys), text, float(conf)))
+    return join_parts(parts), len(parts)
+
+
+def join_parts(parts: list[tuple]) -> tuple[str, float] | None:
+    """Joins up to 4 neighbouring pieces before looking for a plate: 'MH 12' above 'CT 0705' is one plate."""
+    def near(a, b) -> bool:
+        h = max(a[3] - a[1], b[3] - b[1])
+        gap_x, gap_y = max(a[0], b[0]) - min(a[2], b[2]), max(a[1], b[1]) - min(a[3], b[3])
+        same_row = abs(a[1] + a[3] - b[1] - b[3]) / 2 < h * 0.5 and gap_x < h * 2.5
+        return same_row or (gap_y < h * 1.2 and -gap_x > min(a[2] - a[0], b[2] - b[0]) * 0.3)
+
+    def in_order(group) -> list:
+        rows: list[list] = []
+        for p in sorted(group, key=lambda q: q[1] + q[3]):
+            if rows and abs(p[1] + p[3] - rows[-1][0][1] - rows[-1][0][3]) / 2 < max(p[3] - p[1], rows[-1][0][3] - rows[-1][0][1]) * 0.5:
+                rows[-1].append(p)
+            else:
+                rows.append([p])
+        return [p for r in rows for p in sorted(r)]
+
+    parts = sorted(parts, key=lambda p: -(p[2] - p[0]) * (p[3] - p[1]))[:12]
+    best, groups = None, {frozenset([i]) for i in range(len(parts))}
+    for _ in range(4):
+        bigger = set()
+        for g in groups:
+            row = in_order([parts[i] for i in g])
+            plate, chars = find_plate("".join(p[4] for p in row)), sum(len(p[4]) for p in row)
+            if plate:
+                conf = sum(p[5] * len(p[4]) for p in row) / chars
+                if best is None or rank((plate, conf)) > rank(best):
+                    best = (plate, conf)
+            if not plate or rank((plate, 0)) < 1:
+                bigger |= {g | {i} for i in range(len(parts)) if i not in g and any(near(parts[i], parts[j]) for j in g)}
+        groups = bigger
+    return best
 
 
 # ------------------------------------------------------------- detection

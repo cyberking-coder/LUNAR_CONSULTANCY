@@ -47,6 +47,7 @@ export async function q<T>(query: PromiseLike<{ data: unknown; error: { message:
     if (error.code === "23503") throw new Error("Other records depend on this one, so it can't be deleted.");
     if (error.code === "23505") throw new Error("That already exists. Use a different value.");
     if (error.code === "42501") throw new Error("This login has no access to that.");
+    if (["PGRST205", "PGRST204", "PGRST202", "42703", "42P01"].includes(error.code ?? "")) throw new Error("The database needs an update. Run supabase/schema.sql again in the Supabase SQL Editor.");
     throw new Error(error.message);
   }
   return data as T;

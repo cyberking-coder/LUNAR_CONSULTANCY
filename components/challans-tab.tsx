@@ -8,12 +8,14 @@ import { ChallanViewer } from "./challan-viewer";
 import { q, useData } from "./hooks";
 import { ProofCount } from "./proof-count";
 import { MaterialTag, useMaterials } from "./materials";
+import { OutgoingTrips } from "./outgoing-trips";
 import { btnClass, Button, Card, Empty, Field, Input, Plate, Select, Table, Waiting } from "./ui";
 
 const PAGE = 50;
 
 export function ChallansTab() {
   const { all } = useMaterials();
+  const [way, setWay] = useState("in");
   const [site, setSite] = useState("");
   const [material, setMaterial] = useState("");
   const [plate, setPlate] = useState("");
@@ -31,12 +33,13 @@ export function ChallansTab() {
 
   return (
     <Card title="Auto-Challans">
-      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="Challans"><Select value={way} onChange={(e) => setWay(e.target.value)} options={[{ value: "in", label: "Material delivered" }, { value: "out", label: "Outgoing murrum" }]} /></Field>
         <Field label="Site"><Select value={site} onChange={(e) => setSite(e.target.value)} options={[{ value: "", label: "All sites" }, ...(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))]} /></Field>
-        <Field label="Material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: "All materials" }, ...all.filter((m) => m.kind === "supply").map((m) => ({ value: m.material, label: m.material }))]} /></Field>
+        {way === "in" && <Field label="Material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: "All materials" }, ...all.filter((m) => m.kind === "supply").map((m) => ({ value: m.material, label: m.material }))]} /></Field>}
         <Field label="Number plate"><Input value={plate} onChange={(e) => setPlate(e.target.value)} placeholder="0705" /></Field>
       </div>
-      {!rows ? <Waiting error={error} retry={reload} /> : !rows.length ? <Empty>No challans match these filters.</Empty> : (
+      {way === "out" ? <OutgoingTrips site={site || undefined} plate={search} sites={sites.data ?? []} /> : !rows ? <Waiting error={error} retry={reload} /> : !rows.length ? <Empty>No challans match these filters.</Empty> : (
         <Table head={["Challan", "Entry time", "Vehicle", "Material", "Brass", "Site", "Photos", ""]}>
           {rows.slice(0, limit).map((l) => (
             <tr key={l.id}>
@@ -55,7 +58,7 @@ export function ChallansTab() {
           ))}
         </Table>
       )}
-      {rows && rows.length > limit && <div className="mt-4 text-center"><Button onClick={() => setLimit(limit + PAGE)}>Show older challans</Button></div>}
+      {way === "in" && rows && rows.length > limit && <div className="mt-4 text-center"><Button onClick={() => setLimit(limit + PAGE)}>Show older challans</Button></div>}
       {viewing && <ChallanViewer load={viewing} site={sites.data?.find((s) => s.id === viewing.site_id)?.name} onClose={() => { setViewing(null); void reload(); }} />}
     </Card>
   );

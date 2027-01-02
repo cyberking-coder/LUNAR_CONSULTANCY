@@ -43,19 +43,48 @@ export function normalizePlate(raw: string): string | null {
 }
 
 const STATES = new Set("AN AP AR AS BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TN TR TS TG UK UP UT WB".split(" "));
-/** Find a complete plate inside longer text read by a camera: "INDMH12CTO705" -> "MH 12 CT 0705". */
+/** [district digits, series letters] of the plates that exist, most common first. The number is always 4 digits. */
+const SHAPES = [[2, 2], [2, 1], [1, 3], [1, 2], [2, 3], [1, 1]] as const;
+/**
+ * Find a complete plate inside longer text read by a camera: "INDMH12CTO705" -> "MH 12 CT 0705".
+ * Letters and digits that look alike (O/0, I/1, S/5, B/8, ...) are corrected by their position.
+ */
 export function findPlate(text: string): string | null {
   const s = text.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const bh = s.match(/\d{2}BH\d{4}[A-Z]{1,2}/);
   if (bh) return normalizePlate(bh[0]);
-  for (let i = 0; i + 10 <= s.length; i++) {
-    const t = s.slice(i, i + 10);
-    const parts = [toLetters(t.slice(0, 2)), toDigits(t.slice(2, 4)), toLetters(t.slice(4, 6)), toDigits(t.slice(6))];
-    if (STATES.has(parts[0]) && /^[A-Z]{2} \d{2} [A-Z]{2} \d{4}$/.test(parts.join(" "))) return parts.join(" ");
-  }
-  const short = s.match(/([A-Z]{2})(\d{2})([A-Z])(\d{4})(?!\d)/);
-  return short && STATES.has(short[1]) ? short.slice(1).join(" ") : null;
+  const at = (i: number, [d, l]: readonly [number, number], fix: boolean) => {
+    const t = s.slice(i, i + d + l + 6);
+    const raw = [t.slice(0, 2), t.slice(2, 2 + d), t.slice(2 + d, 2 + d + l), t.slice(2 + d + l)];
+    const [state, district, series, number] = fix ? [toLetters(raw[0]), toDigits(raw[1]), toLetters(raw[2]), toDigits(raw[3])] : raw;
+    return STATES.has(state) && /^\d+$/.test(district) && /^[A-Z]+$/.test(series) && /^\d{4}$/.test(number) ? `${state} ${district.padStart(2, "0")} ${series} ${number}` : null;
+  };
+  const starts = [...s].map((_, i) => i);
+  const search = (shape: readonly [number, number], fix: boolean) => { for (const i of starts) { const hit = at(i, shape, fix); if (hit) return hit; } return null; };
+  // Usual plates first, as written and then corrected. Rarer shapes only as written, or when they are all the text there is.
+  const delhi = s.match(/DL\d[A-Z]{3}\d{4}/);
+  return search([2, 2], false) ?? (delhi && at(s.indexOf(delhi[0]), [1, 3], false)) ?? search([2, 2], true)
+    ?? SHAPES.slice(1).reduce<string | null>((hit, shape) => hit ?? search(shape, false), null)
+    ?? SHAPES.slice(1).reduce<string | null>((hit, shape) => hit ?? (s.length === shape[0] + shape[1] + 6 ? at(0, shape, true) : null), null);
 }
+
+/** Headings of the two photos on a challan: material coming in, murrum going out. */
+export const PROOF_TITLES = {
+  in: ["1. Entry Proof (Plate & Time)", "2. Dump Proof (Material & Time)"],
+  out: ["1. Loading Proof (Excavator Loading)", "2. Exit Proof (Loaded Vehicle Exiting Gate)"],
+} as const;
+
+// ------------------------------------------------- site camera address
+/** "192.168.1.5:8080" -> "http://192.168.1.5:8080/video". Throws when the text can't be a camera address. */
+export function cameraUrl(raw: string): string {
+  let s = raw.trim();
+  if (!s) return "";
+  if (!/^[a-z]+:\/\//i.test(s)) s = `http://${s}`;
+  if (!/^(https?|rtsp):\/\/[^\s/]+\S*$/i.test(s)) throw new Error("Enter the camera address, for example http://192.168.1.5:8080/video");
+  // IP Webcam (8080) and DroidCam (4747) both show their picture at /video.
+  return s.replace(/^(http:\/\/[^/]+:(?:8080|4747))\/?$/i, "$1/video");
+}
+export const isWebStream = (url: string) => /^https?:\/\//i.test(url);
 
 // --------------------------------------------------- compliance expiry
 export type Level = "critical" | "warning" | "ok" | "unknown";

@@ -40,6 +40,8 @@ export const fmtTime = (v: string | number) => time.format(new Date(v));
 export const fmtClock = (v: string | number) => clock.format(new Date(v));
 /** "2026-12" -> "December 2026" */
 export const fmtMonth = (ym: string) => month.format(new Date(`${ym}-15T00:00:00Z`));
+/** "2026-11" -> "1–30 November 2026" */
+export const fmtPeriod = (ym: string) => { const [y, m] = ym.split("-").map(Number); return `1–${new Date(Date.UTC(y, m, 0)).getUTCDate()} ${fmtMonth(ym)}`; };
 export const thisMonth = () => todayIst().slice(0, 7);
 
 export function duration(sec: number): string {

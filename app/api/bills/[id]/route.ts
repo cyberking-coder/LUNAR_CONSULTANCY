@@ -22,22 +22,6 @@ export async function PUT(request: Request, { params }: Ctx) {
   return NextResponse.json({ ok: true, billId: id, warning });
 }
 
-/** Record the total amount received so far. Body: { paidAmount } */
-export async function PATCH(request: Request, { params }: Ctx) {
-  const p = await requireUser();
-  if (p instanceof NextResponse) return p;
-  const { id } = await params;
-  const b = await request.json().catch(() => ({}));
-  const paid = Number(b.paidAmount);
-  if (!isUuid(id)) return fail(404, "Bill not found.");
-  if (b.paidAmount == null || !Number.isFinite(paid) || paid < 0) return fail(400, "Enter the amount received.");
-  const db = adminDb();
-  const { data, error } = await db.from("bills").update({ paid_amount: paid }).eq("id", id).eq("company_id", p.company_id).select("id");
-  if (error) return error.code === "23514" ? fail(400, "The amount received can't be more than the bill total.") : fail(500, error.message);
-  if (!data.length) return fail(404, "Bill not found.");
-  return NextResponse.json({ ok: true });
-}
-
 /** Cancel a bill raised by mistake. Its loads become unbilled again. */
 export async function DELETE(_: Request, { params }: Ctx) {
   const p = await requireUser();
@@ -47,7 +31,7 @@ export async function DELETE(_: Request, { params }: Ctx) {
   const db = adminDb();
   const { data, error } = await db.from("bills").delete().eq("id", id).eq("company_id", p.company_id).eq("paid_amount", 0).select("pdf_path");
   if (error) return fail(500, error.message);
-  if (!data.length) return fail(409, "A bill with money received against it can't be cancelled.");
+  if (!data.length) return fail(409, "This bill has money received against it. Delete that payment on the Clients page first.");
   if (data[0].pdf_path) await removeFiles(db, [data[0].pdf_path]);
   return NextResponse.json({ ok: true });
 }

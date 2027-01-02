@@ -3,7 +3,8 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { amount2, amountInWords, dmy, fmtDate, fmtDateTime, fmtMonth, fmtTime, n1, qty, shortDuration } from "@/lib/format";
 import { groupItems } from "@/lib/invoice";
-import type { Bill, Client, Company, ExcavatorDay, Load, MonthlyReport, Site } from "@/lib/types";
+import { PROOF_TITLES } from "@/lib/domain";
+import type { Bill, Client, Company, ExcavatorDay, MonthlyReport, Site } from "@/lib/types";
 
 type RGB = [number, number, number];
 const INK: RGB = [23, 25, 28];
@@ -73,27 +74,32 @@ function footer(doc: jsPDF, text: string) {
     doc.text(`Page ${p} of ${doc.getNumberOfPages()}`, w - M, h - 8, { align: "right" });
   }
 }
-/** A5 landscape delivery challan with its two proof photos. Quantities only, never prices. */
-export function challanPdf(c: Issuer, load: Load, capacity: number, site: Site, client: Client | null, entry?: Picture | null, dump?: Picture | null): Buffer {
+export type Slip = {
+  /** "out" is murrum leaving the site */
+  way: "in" | "out"; no: string; at: string; plate: string; capacity: number; brass: number; material: string;
+  photos: [Picture | null, Picture | null];
+};
+/** A5 landscape challan of one truck with its two proof photos. Quantities only, never prices. */
+export function challanPdf(c: Issuer, s: Slip, site: Site, client: Client | null): Buffer {
   const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "landscape" });
   const w = doc.internal.pageSize.getWidth();
-  const top = header(doc, c, "DELIVERY CHALLAN", []);
+  const top = header(doc, c, s.way === "in" ? "DELIVERY CHALLAN" : "EXCAVATION CHALLAN", []);
   const label = { cellWidth: 25, textColor: GREY };
   autoTable(doc, {
     startY: top + 2, margin: { left: M, right: M }, theme: "plain",
     styles: { font: "helvetica", fontSize: 10, cellPadding: { vertical: 1.1, horizontal: 1 }, textColor: INK },
     columnStyles: { 0: label, 1: { cellWidth: 68 }, 2: label },
     body: [
-      ["Challan No.", load.challan_no, "Date / Time", `${fmtDate(load.entry_at)}, ${fmtTime(load.entry_at)}`],
-      ["Vehicle", `${load.plate} · ${qty(capacity)} brass`, "Quantity", `${qty(load.brass)} brass`],
-      ["Material", load.material, "Client", client?.name ?? "-"],
-      ["Delivered To", { content: safe([site.name, site.location].filter(Boolean).join(", ")), colSpan: 3 }],
+      ["Challan No.", s.no, "Date / Time", `${fmtDate(s.at)}, ${fmtTime(s.at)}`],
+      ["Vehicle", `${s.plate} · ${qty(s.capacity)} brass`, "Quantity", `${qty(s.brass)} brass`],
+      ["Material", s.material, "Client", client?.name ?? "-"],
+      [s.way === "in" ? "Delivered To" : "Site", { content: safe([site.name, site.location].filter(Boolean).join(", ")), colSpan: 3 }],
     ].map((r) => r.map((cell) => (typeof cell === "string" ? safe(cell) : cell))),
   });
   // Both photos fill what is left above the signatures.
   const y = endY(doc) + 6, gap = 6, boxW = (w - 2 * M - gap) / 2, boxH = 114 - y;
-  ([["1. Entry Proof (Plate & Time)", entry], ["2. Dump Proof (Material & Time)", dump]] as const).forEach(([title, photo], i) => {
-    const x = M + i * (boxW + gap);
+  PROOF_TITLES[s.way].forEach((title, i) => {
+    const photo = s.photos[i], x = M + i * (boxW + gap);
     doc.setFont("helvetica", "bold").setFontSize(8.5).setTextColor(...INK).text(title, x, y - 1.5);
     if (picture(doc, photo, x, y, boxW, boxH)) return;
     doc.setDrawColor(...LINE).setFillColor(247, 248, 246).setLineDashPattern([1.5, 1.5], 0).rect(x, y, boxW, boxH, "FD").setLineDashPattern([], 0);

@@ -2,7 +2,7 @@ import "server-only";
 import { stampPhoto, stampText } from "@/lib/stamp";
 import { BUCKET, filePath, imageType, removeFiles } from "@/lib/storage";
 import type { adminDb } from "@/lib/supabase/server";
-import type { Load, UnregisteredScan } from "@/lib/types";
+import type { ExcavationLoad, Load, UnregisteredScan } from "@/lib/types";
 
 type Db = ReturnType<typeof adminDb>;
 const MAX_PHOTO = 8 * 1024 * 1024;
@@ -55,6 +55,13 @@ export async function restampDump(db: Db, company: number, loadId: string) {
   if (!load?.dump_snapshot_url || !load.dump_at) return;
   const photo = await download(db, load.dump_snapshot_url);
   if (photo) await store(db, load.dump_snapshot_url, photo, stampText(load.dump_at, await siteName(db, load.site_id), load.material), true);
+}
+
+// ---- murrum going out
+export type ExcPhoto = "loading" | "exit";
+export async function saveExcavationPhoto(db: Db, company: number, trip: ExcavationLoad, kind: ExcPhoto, photo: Buffer, at: string) {
+  const path = await store(db, filePath(company, "snapshots", `${trip.challan_no}-${kind}.jpg`), photo, stampText(at, await siteName(db, trip.site_id), trip.plate));
+  check(await db.from("excavation_loads").update({ [`${kind}_snapshot_url`]: path }).eq("id", trip.id));
 }
 
 // ---- trucks that are not in Vehicle Details yet

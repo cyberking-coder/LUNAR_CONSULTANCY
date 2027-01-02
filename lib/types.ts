@@ -14,7 +14,7 @@ export type Profile = { id: string; login_id: string; full_name: string; role: R
 
 export type Client = { id: string; name: string; contact_person: string; phone: string; email: string; address: string; gstin: string };
 export type PaymentStatus = "Paid" | "Partial" | "Pending" | "No bills";
-export type ClientSummary = { client_id: string; site_count: number; total_billed: number; balance: number; payment_status: PaymentStatus };
+export type ClientSummary = { client_id: string; site_count: number; total_billed: number; balance: number; payment_status: PaymentStatus; pending_bills: number };
 
 export type LatLng = [number, number];
 export const SITE_TYPES = ["Material Supply Only", "Excavation Only", "Both"] as const;
@@ -61,7 +61,12 @@ export type UnregisteredScan = {
 };
 /** A crusher or quarry and the circle around it. Shared by all sites. */
 export type Crusher = { id: string; name: string; area_label: string; lat: number; lng: number; radius_km: number };
-export type ExcavationLoad = { id: string; site_id: string; machine_id: string | null; plate: string; brass: number; exit_at: string; bill_id: string | null };
+/** One truck of murrum leaving a site, and its challan CH-EX-00001. */
+export type ExcavationLoad = {
+  id: string; challan_no: string; site_id: string; machine_id: string | null; plate: string; brass: number; exit_at: string; bill_id: string | null;
+  /** Storage paths of the two stamped photos */
+  loading_snapshot_url: string | null; exit_snapshot_url: string | null; challan_path: string | null;
+};
 
 export type BillLine = { material: string; trips: number; brass: number; rate: number; gst_percent: number; amount: number };
 /** One printed row. load_id / exc_id / hour_id tie it to the trip or excavator day it bills; all are empty on rows typed by hand. */
@@ -70,6 +75,12 @@ export type Bill = {
   id: string; bill_no: string; client_id: string; site_id: string; bill_date: string; lines: BillLine[]; items: BillItem[]; month: string | null;
   cgst_percent: number; sgst_percent: number; cgst: number; sgst: number;
   subtotal: number; gst: number; total: number; paid_amount: number; status: "Paid" | "Partial" | "Pending"; pdf_path: string | null;
+};
+export const PAYMENT_MODES = ["Cash", "RTGS", "Cheque"] as const;
+/** Money received. Without an invoice_id it pays the client's oldest bills first. "Earlier" is money from before payments were recorded one by one. */
+export type Payment = {
+  id: string; client_id: string; invoice_id: string | null; amount: number; payment_date: string; mode: (typeof PAYMENT_MODES)[number] | "Earlier";
+  reference_number: string; bank_name: string; notes: string; created_at: string;
 };
 export type Rate = MaterialInfo & { rate_per_brass: number };
 
