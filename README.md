@@ -110,6 +110,8 @@ It prints a temporary https address, so the phone can use its own mobile data. I
 
 In **Vehicle Details** tap **Connect phone GPS** on the truck, scan the code with the phone and tap **Start**. The phone needs no login, and its link can only send that truck's position. **Disconnect phone** ends the link. After a restart of `phone-link` the address changes: scan the new code. On an https website no extra address is needed.
 
+Phone GPS and site cameras also work in **Live Demo**. The demo camera opens only when the ERP is used on the computer that runs it (or its own network), because anyone can start a demo. A demo is removed after a day, so its connections are made again in the next one.
+
 **Live Fleet Tracking** shows the truck on a street, detailed or satellite map with speed, direction and distance. Fuel level and engine stay blank until a device with those sensors is fitted.
 
 A signed-in phone can also open **GPS Tracker**, choose the truck and tap **Start**. A GPS device can send `{"deviceId", "lat", "lng", "speedKmh"}` to `/api/tracking/ping` with the device key, once its ID is saved on the vehicle.

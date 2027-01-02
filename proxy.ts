@@ -11,6 +11,14 @@ const PUBLIC_ROUTES = new Set(["/api/signup", "/api/demo"]);
 /** A truck's GPS link, opened on a phone without a login. The signed code in it is checked by the page and the route. */
 const GPS_LINK = /^\/(api\/)?gps\/[^/]+$/;
 
+/** True for a click, a refresh or a background load inside the ERP. */
+function cameFromInside(request: NextRequest) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site) return site === "same-origin";
+  // Browsers leave that header out on plain http addresses such as http://192.168.1.5:3000.
+  try { return new URL(request.headers.get("referer") ?? "").host === request.headers.get("host"); } catch { return false; }
+}
+
 export async function proxy(request: NextRequest) {
   if (!isConfigured) return NextResponse.next(); // the layout shows the setup screen
   const { pathname } = request.nextUrl;
@@ -42,6 +50,8 @@ export async function proxy(request: NextRequest) {
   };
   if (!signedIn && pathname.startsWith("/api/") && !PUBLIC_ROUTES.has(pathname)) return NextResponse.json({ error: "Please sign in." }, { status: 401 });
   if (!signedIn && pathname !== "/login" && !PUBLIC_ROUTES.has(pathname)) return redirect("/login");
+  // Opening the app (typed address, bookmark, link from elsewhere) always starts at the login page, also when still signed in.
+  if (pathname === "/" && !cameFromInside(request)) return redirect("/login");
   return response;
 }
 

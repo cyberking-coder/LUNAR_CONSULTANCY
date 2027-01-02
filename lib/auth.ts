@@ -49,4 +49,7 @@ export async function requireDevice(request: Request): Promise<number | NextResp
   return data?.id ?? fail(401, "Wrong x-api-key.");
 }
 
+/** True when the ERP was opened on this computer or its own network, not through a public address. */
+export const isLocalVisit = (request: Request) => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])[\d.]*(:\d+)?$/i.test(request.headers.get("host") ?? "");
+
 export const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);

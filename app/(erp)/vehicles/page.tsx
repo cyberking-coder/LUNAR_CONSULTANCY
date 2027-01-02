@@ -32,7 +32,7 @@ export default function VehiclesPage() {
   return (
     <PageShell title="Vehicle Details" wide action={tab === "master" && <Button kind="primary" onClick={() => open("new")}><Plus size={18} /> Add vehicle</Button>}>
       <Tabs label="Vehicle sections" value={tab} onChange={setTab} tabs={[{ id: "master", label: "Vehicles & Expiry Alerts" }, { id: "live", label: "Live Fleet Tracking" }]} />
-      {!data || !sorted ? <Waiting error={error} retry={reload} /> : tab === "live" ? <TrackingTab vehicles={data} /> : (
+      {!data || !sorted ? <Waiting error={error} retry={reload} /> : tab === "live" ? <TrackingTab vehicles={data} onChange={() => void reload()} /> : (
         <div className="space-y-4">
           {urgent.length > 0 && <Banner tone="critical"><b>Renew now.</b> {urgent.join(" · ")}</Banner>}
           {docs.error && <Banner tone="warning" action={<Button small onClick={docs.reload}>Try again</Button>}>Certificates couldn&apos;t be loaded. {docs.error}</Banner>}

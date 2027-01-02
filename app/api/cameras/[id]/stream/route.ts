@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { fail, isUuid, requireUser } from "@/lib/auth";
+import { fail, isLocalVisit, isUuid, requireUser } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/server";
 
 /**
@@ -9,7 +9,8 @@ import { adminDb } from "@/lib/supabase/server";
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const p = await requireUser();
   if (p instanceof NextResponse) return p;
-  if (p.is_demo) return fail(403, "Site cameras can't be opened in the live demo.");
+  // Anyone can start a demo, so from a public address it must not make this computer open devices on its network.
+  if (p.is_demo && !isLocalVisit(request)) return fail(403, "In Live Demo, a camera works only on the computer that runs the ERP. Open http://localhost:3000 there.");
   const { id } = await params;
   if (!isUuid(id)) return fail(404, "Site not found.");
   const { data } = await adminDb().from("sites").select("camera_stream_url").eq("id", id).eq("company_id", p.company_id).maybeSingle();

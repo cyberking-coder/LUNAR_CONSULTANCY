@@ -30,7 +30,7 @@ const COMPASS = ["North", "North-East", "East", "South-East", "South", "South-We
 /** Everything the screen shows, whether it comes from a phone or from the demo truck. */
 type Trip = { pos: LatLng | null; speed: number | null; origin: Origin | null; queueing: number | null; halted: boolean; online: boolean; heading: number | null; path?: LatLng[]; drivenKm: number };
 
-export function TrackingTab({ vehicles }: { vehicles: Vehicle[] }) {
+export function TrackingTab({ vehicles, onChange }: { vehicles: Vehicle[]; onChange: () => void }) {
   const demo = useIsDemo();
   const now = useNow();
   const { data: places, error, reload } = useData("tracking-places", async () => {
@@ -64,10 +64,11 @@ export function TrackingTab({ vehicles }: { vehicles: Vehicle[] }) {
         <Field label="Truck"><Select value={vehicle.id} onChange={(e) => setVehicleId(e.target.value)} options={vehicles.map((v) => ({ value: v.id, label: v.plate }))} className="font-mono font-semibold" /></Field>
         <Field label="Going to" hint={site ? undefined : "Add a location to an active site to see distance and time."}><Select value={site?.id ?? ""} disabled={!site} onChange={(e) => setSiteId({ ...siteId, [vehicle.id]: e.target.value })} options={site ? places.sites.map((s) => ({ value: s.id, label: s.name })) : ["No site with a location"]} /></Field>
       </div>
-      {demo && site && !sending.some((s) => s.vehicle_id === vehicle.id)
-        ? <DemoTruck key={`${vehicle.id}-${site.id}`} {...props} site={site} />
+      {/* A truck with a phone never falls back to the sample trip, also while the phone has no signal. */}
+      {demo && site && !vehicle.tracker_device_id && !sending.some((s) => s.vehicle_id === vehicle.id)
+        ? <DemoTruck key={`${vehicle.id}-${site.id}`} {...props} site={site} onConnect={() => setConnecting(true)} />
         : <LiveTruck key={vehicle.id} {...props} status={status} onConnect={() => setConnecting(true)} />}
-      {connecting && <ConnectGps vehicle={vehicle} onClose={() => setConnecting(false)} onChange={() => {}} />}
+      {connecting && <ConnectGps vehicle={vehicle} onClose={() => setConnecting(false)} onChange={onChange} />}
     </div>
   );
 }
@@ -153,7 +154,7 @@ const START: Sim = { playing: true, km: 0, queue: 0, haltedAt: null, speed: 0, o
 const QUEUE_SECONDS = 180;
 
 /** Live Demo has no driver's phone, so a sample truck drives the real road from the nearest crusher. */
-function DemoTruck(props: Props & { site: Site }) {
+function DemoTruck({ onConnect, ...props }: Props & { site: Site; onConnect: () => void }) {
   const { site, crushers, now, vehicle } = props;
   const { haltMs } = thresholds(true);
   const end = at(site)!;
@@ -193,6 +194,7 @@ function DemoTruck(props: Props & { site: Site }) {
       <Screen {...props} trip={trip} road={{ route, km: totalKm }} note={`Sample trip at ${TIME_LAPSE}× speed.`}>
         <Button small onClick={() => setSim((s) => (arrived ? START : { ...s, playing: !s.playing, haltedAt: null }))}>{moving ? <><Pause size={16} /> Pause</> : <><Play size={16} /> {arrived ? "Play again" : "Play"}</>}</Button>
         <Button small onClick={halt} disabled={arrived}><Hand size={16} /> {sim.haltedAt ? "Resume truck" : "Stop truck"}</Button>
+        <Button small onClick={onConnect}><Smartphone size={16} /> Connect phone GPS</Button>
       </Screen>
     </>
   );
