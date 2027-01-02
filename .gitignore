@@ -51,3 +51,4 @@ __pycache__/
 
 # copied from node_modules by npm install
 /public/ocr
+/public/pdfjs

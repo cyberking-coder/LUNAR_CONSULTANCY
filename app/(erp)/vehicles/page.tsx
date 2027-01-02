@@ -1,16 +1,16 @@
 "use client";
 import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { q, qWrite, useData } from "@/components/hooks";
+import { api, q, qWrite, useData } from "@/components/hooks";
 import { MaterialTag, useMaterials } from "@/components/materials";
 import { TrackingTab } from "@/components/tracking-tab";
-import { Badge, Banner, Button, Confirm, Empty, Field, Form, Input, Modal, NumberInput, PageShell, Plate, Select, Tabs, Waiting } from "@/components/ui";
+import { VehicleDocs } from "@/components/vehicle-docs";
+import { Banner, Button, Confirm, Empty, Field, Form, Input, Modal, NumberInput, PageShell, Plate, Select, Tabs, Waiting } from "@/components/ui";
 import { normalizePlate, vehicleAlerts, vehicleLevel } from "@/lib/domain";
-import { fmtDate, n1 } from "@/lib/format";
+import { inDays, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
-import type { Vehicle } from "@/lib/types";
+import type { Vehicle, VehicleDocument } from "@/lib/types";
 
-const inDays = (d: number) => (d < 0 ? `expired ${-d} ${d === -1 ? "day" : "days"} ago` : d === 0 ? "expires today" : d > 60 ? `in ${n1(d / 30.4)} months` : `in ${d} ${d === 1 ? "day" : "days"}`);
 const RANK = { critical: 0, warning: 1, unknown: 2, ok: 3 };
 
 export default function VehiclesPage() {
@@ -19,6 +19,8 @@ export default function VehiclesPage() {
   const [editing, setEditing] = useState<Vehicle | "new" | null>(null);
   const [deleting, setDeleting] = useState<Vehicle | null>(null);
   const { data, error, reload } = useData("vehicles", () => q<Vehicle[]>(db().from("vehicles").select("*").order("created_at")));
+  const docs = useData("vehicle-documents", () => q<VehicleDocument[]>(db().from("vehicle_documents").select("*").order("uploaded_at", { ascending: false })));
+  const saved = () => { void reload(); void docs.reload(); };
   const sorted = data && [...data].sort((a, b) => RANK[vehicleLevel(a)] - RANK[vehicleLevel(b)]);
   const urgent = (data ?? []).flatMap((v) => vehicleAlerts(v).filter((a) => a.level === "critical").map((a) => `${v.plate}: ${a.label} ${inDays(a.days!)}`));
   const v = editing === "new" ? undefined : editing ?? undefined;
@@ -29,6 +31,7 @@ export default function VehiclesPage() {
       {!data || !sorted ? <Waiting error={error} retry={reload} /> : tab === "live" ? <TrackingTab vehicles={data} /> : (
         <div className="space-y-4">
           {urgent.length > 0 && <Banner tone="critical"><b>Renew now.</b> {urgent.join(" · ")}</Banner>}
+          {docs.error && <Banner tone="warning" action={<Button small onClick={docs.reload}>Try again</Button>}>Certificates couldn&apos;t be loaded. {docs.error}</Banner>}
           {!sorted.length && <Empty>No vehicles yet. Add your first truck so its plate is recognised at the gate.</Empty>}
           <ul className="grid gap-3 lg:grid-cols-2">
             {sorted.map((x) => (
@@ -37,12 +40,7 @@ export default function VehiclesPage() {
                   <span className="ml-auto flex"><Button small kind="quiet" onClick={() => setEditing(x)} aria-label={`Edit ${x.plate}`}><Pencil size={17} /></Button><Button small kind="quiet" onClick={() => setDeleting(x)} aria-label={`Delete ${x.plate}`}><Trash2 size={17} /></Button></span></div>
                 <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1"><MaterialTag>{x.default_material}</MaterialTag></p>
                 <p className="mt-1 text-sm text-muted">{n1(x.mileage_kmpl)} km/L · {n1(x.tank_litres)} L tank · {n1(x.fuel_level_pct)}% fuel{x.tracker_device_id && <> · GPS <span className="font-mono">{x.tracker_device_id}</span></>}</p>
-                <dl className="mt-4 space-y-2 border-t border-line pt-3">
-                  {vehicleAlerts(x).map((a) => (
-                    <div key={a.label} className="flex flex-wrap items-center gap-x-3 gap-y-1"><dt className="w-20 font-medium">{a.label}</dt><dd className="text-muted">{a.date ? fmtDate(a.date) : "No date"}</dd>
-                      <dd className="ml-auto"><Badge tone={a.level}>{a.level === "critical" ? "Critical: " : a.level === "warning" ? "Warning: " : ""}{a.days === null ? "Add date" : inDays(a.days)}</Badge></dd></div>
-                  ))}
-                </dl>
+                <VehicleDocs vehicle={x} docs={docs.data?.filter((d) => d.vehicle_id === x.id)} onSaved={saved} />
               </li>
             ))}
           </ul>
@@ -71,8 +69,8 @@ export default function VehiclesPage() {
           <Field label="Tracker Device ID" wide hint="Filled in by itself when a phone is paired on the GPS Tracker page. For a GPS device, type its ID."><Input name="tracker_device_id" maxLength={60} defaultValue={v?.tracker_device_id} autoComplete="off" spellCheck={false} className="font-mono" /></Field>
         </Form>
       </Modal>
-      {deleting && <Confirm title={`Delete ${deleting.plate}?`} label="Delete vehicle" onClose={() => setDeleting(null)} body="The truck and its GPS history will be removed. Its past loads, challans and bills stay."
-        onConfirm={async () => { await qWrite(db().from("vehicles").delete().eq("id", deleting.id).select("id")); setDeleting(null); reload(); }} />}
+      {deleting && <Confirm title={`Delete ${deleting.plate}?`} label="Delete vehicle" onClose={() => setDeleting(null)} body="The truck, its certificates and its GPS history will be removed. Its past loads, challans and bills stay."
+        onConfirm={async () => { await api(`/api/vehicles/${deleting.id}`, "DELETE"); setDeleting(null); saved(); }} />}
     </PageShell>
   );
 }

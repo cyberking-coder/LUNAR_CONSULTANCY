@@ -94,6 +94,14 @@ On the **Excavator** tab set the size, attachment, operator and hourly rate. Eac
 
 On the driver's phone open **GPS Tracker**, choose the truck and tap **Start**. The phone is then paired with that truck. A GPS device can send `{"deviceId", "lat", "lng", "speedKmh"}` to `/api/tracking/ping` with the device key, once its ID is saved on the vehicle.
 
+## Vehicle certificates
+
+Each truck in **Vehicle Details** keeps its PUC, insurance and passing certificate (PDF, JPG or PNG, up to 8 MB), stored privately in `erp-files/vehicle-docs`.
+
+- **View** shows the current certificate with the plate and expiry date.
+- **Upload** adds or replaces the file. The expiry date stays.
+- **Renew** takes the new expiry date and the new certificate. The alert resets and the old certificate moves to **History**.
+
 ## Crusher areas and live tracking
 
 **Crusher Areas** are optional and shared by all sites. Add them at the bottom of **Company Profile**: type an area, choose a suggestion and drag the pin. Live Fleet Tracking then shows when a truck is at a crusher, when it left, and the distance from there to the site. Without them, it shows the truck's own route to the site.

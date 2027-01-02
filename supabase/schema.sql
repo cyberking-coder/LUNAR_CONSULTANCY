@@ -561,6 +561,56 @@ begin
 end $$;
 grant insert, update, delete on public.crushers to authenticated;
 
+-- ------------------------------------------------ vehicle document vault ----
+-- PUC, insurance and passing certificates. One active file per truck and type; older ones are the history.
+create table if not exists public.vehicle_documents (
+  id          uuid primary key default gen_random_uuid(),
+  company_id  integer not null references public.company_settings(id) on delete cascade,
+  vehicle_id  uuid not null references public.vehicles(id) on delete cascade,
+  doc_type    text not null check (doc_type in ('puc', 'insurance', 'passing')),
+  expiry_date date not null,
+  file_path   text not null unique,
+  is_active   boolean not null default true,
+  uploaded_at timestamptz not null default now()
+);
+create unique index if not exists vehicle_documents_active_idx on public.vehicle_documents(vehicle_id, doc_type) where is_active;
+create index if not exists vehicle_documents_vehicle_idx on public.vehicle_documents(vehicle_id, doc_type, uploaded_at desc);
+create index if not exists vehicle_documents_company_idx on public.vehicle_documents(company_id);
+
+drop trigger if exists aa_company on public.vehicle_documents;
+create trigger aa_company before insert or update on public.vehicle_documents for each row execute function public.set_company();
+
+-- A login sees only its own company's certificates. Only the server writes them.
+alter table public.vehicle_documents enable row level security;
+revoke all on public.vehicle_documents from anon, authenticated;
+grant select on public.vehicle_documents to authenticated;
+grant all on public.vehicle_documents to service_role;
+drop policy if exists own_company on public.vehicle_documents;
+create policy own_company on public.vehicle_documents for all to authenticated
+  using (company_id = (select public.app_company())) with check (company_id = (select public.app_company()));
+
+-- Files a new certificate, archives the one before it and sets the truck's expiry date. All or nothing.
+-- Without p_expiry the truck keeps its date.
+create or replace function public.save_vehicle_document(p_company integer, p_vehicle uuid, p_type text, p_expiry date, p_path text) returns date
+language plpgsql security definer set search_path = '' as $$
+declare v public.vehicles; d date;
+begin
+  select * into v from public.vehicles where id = p_vehicle and company_id = p_company for update;
+  if not found then raise exception 'This vehicle no longer exists.'; end if;
+  d := coalesce(p_expiry, case p_type when 'puc' then v.puc_expiry when 'insurance' then v.insurance_expiry when 'passing' then v.passing_expiry end);
+  if d is null then raise exception 'Enter the expiry date.'; end if;
+  update public.vehicle_documents set is_active = false where vehicle_id = p_vehicle and doc_type = p_type and is_active;
+  insert into public.vehicle_documents (company_id, vehicle_id, doc_type, expiry_date, file_path) values (p_company, p_vehicle, p_type, d, p_path);
+  update public.vehicles set
+    puc_expiry       = case when p_type = 'puc' then d else puc_expiry end,
+    insurance_expiry = case when p_type = 'insurance' then d else insurance_expiry end,
+    passing_expiry   = case when p_type = 'passing' then d else passing_expiry end
+  where id = p_vehicle;
+  return d;
+end $$;
+revoke execute on function public.save_vehicle_document(integer, uuid, text, date, text) from public, anon, authenticated;
+grant execute on function public.save_vehicle_document(integer, uuid, text, date, text) to service_role;
+
 -- -------------------------------------------------------------- functions
 
 -- Role of the signed-in user. SECURITY DEFINER so policies on profiles don't recurse.

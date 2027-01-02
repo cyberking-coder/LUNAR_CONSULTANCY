@@ -33,6 +33,8 @@ export function amountInWords(v: number): string {
   return `RUPEES ${words(Math.floor(paise / 100))}${paise % 100 ? ` AND ${words(paise % 100)} PAISE` : ""} ONLY.`;
 }
 export const fmtDate = (v: string | number) => date.format(new Date(v));
+/** Days to an expiry date, in words */
+export const inDays = (d: number) => (d < 0 ? `expired ${-d} ${d === -1 ? "day" : "days"} ago` : d === 0 ? "expires today" : d > 60 ? `in ${n1(d / 30.4)} months` : `in ${d} ${d === 1 ? "day" : "days"}`);
 export const fmtDateTime = (v: string | number) => dateTime.format(new Date(v));
 export const fmtTime = (v: string | number) => time.format(new Date(v));
 export const fmtClock = (v: string | number) => clock.format(new Date(v));

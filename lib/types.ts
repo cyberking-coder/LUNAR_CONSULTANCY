@@ -37,6 +37,9 @@ export type Vehicle = {
   capacity_brass: number; mileage_kmpl: number; tank_litres: number; fuel_level_pct: number;
   puc_expiry: string | null; insurance_expiry: string | null; passing_expiry: string | null; tracker_device_id: string;
 };
+export type DocType = "puc" | "insurance" | "passing";
+/** One certificate file. The active one is shown on View; the others are its history. */
+export type VehicleDocument = { id: string; vehicle_id: string; doc_type: DocType; expiry_date: string; file_path: string; is_active: boolean; uploaded_at: string };
 export type VehicleStatus = {
   vehicle_id: string; lat: number; lng: number; speed_kmh: number; halted_since: string | null;
   queue_started_at: string | null; queue_seconds: number | null; crusher_out_at: string | null; updated_at: string;

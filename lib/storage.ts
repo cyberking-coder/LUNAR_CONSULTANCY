@@ -23,6 +23,11 @@ export function imageType(b: Buffer): { ext: "jpg" | "png"; mime: string; pdf: "
   return null;
 }
 
+/** A certificate: PDF, JPG or PNG, going by its content. */
+export function certificateType(b: Buffer): { ext: "pdf" | "jpg" | "png"; mime: string } | null {
+  return b.subarray(0, 1024).includes("%PDF-") ? { ext: "pdf", mime: "application/pdf" } : imageType(b);
+}
+
 async function readPicture(db: Db, path: string | null): Promise<Picture | null> {
   if (!path) return null;
   const { data } = await db.storage.from(BUCKET).download(path);

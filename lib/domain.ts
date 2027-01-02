@@ -76,7 +76,7 @@ export function expiryLevel(kind: "puc" | "insurance" | "passing", date: string 
 }
 export function vehicleAlerts(v: Vehicle) {
   return ([["PUC", "puc", v.puc_expiry], ["Insurance", "insurance", v.insurance_expiry], ["Passing", "passing", v.passing_expiry]] as const)
-    .map(([label, kind, date]) => ({ label, date, level: expiryLevel(kind, date), days: date ? daysUntil(date) : null }));
+    .map(([label, kind, date]) => ({ label, kind, date, level: expiryLevel(kind, date), days: date ? daysUntil(date) : null }));
 }
 export function vehicleLevel(v: Vehicle): Level {
   const levels = vehicleAlerts(v).map((a) => a.level);

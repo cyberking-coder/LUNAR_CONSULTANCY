@@ -36,12 +36,13 @@ async function removeOld() {
   const db = adminDb();
   const { data: old } = await db.from("company_settings").select("id, logo_url").eq("is_demo", true).lt("created_at", new Date(Date.now() - KEEP_MS).toISOString()).limit(5);
   for (const c of old ?? []) {
-    const [docs, snaps, waiting, users] = await Promise.all([
+    const [docs, snaps, waiting, certificates, users] = await Promise.all([
       db.from("documents").select("path").eq("company_id", c.id), db.from("material_loads").select("snapshot_path, entry_snapshot_url, dump_snapshot_url").eq("company_id", c.id),
       db.from("unregistered_scans").select("entry_snapshot_url, dump_snapshot_url").eq("company_id", c.id),
+      db.from("vehicle_documents").select("file_path").eq("company_id", c.id),
       db.from("profiles").select("id").eq("company_id", c.id),
     ]);
-    const files = [...(docs.data ?? []).map((d) => d.path as string), ...new Set([...(snaps.data ?? []), ...(waiting.data ?? [])].flatMap((s) => Object.values(s) as (string | null)[]).filter((s) => s !== null)), ...(c.logo_url ? [c.logo_url as string] : [])];
+    const files = [...(docs.data ?? []).map((d) => d.path as string), ...(certificates.data ?? []).map((d) => d.file_path as string), ...new Set([...(snaps.data ?? []), ...(waiting.data ?? [])].flatMap((s) => Object.values(s) as (string | null)[]).filter((s) => s !== null)), ...(c.logo_url ? [c.logo_url as string] : [])];
     for (let i = 0; i < files.length; i += 100) await db.storage.from(BUCKET).remove(files.slice(i, i + 100));
     for (const u of users.data ?? []) await db.auth.admin.deleteUser(u.id);
     await db.rpc("drop_demo", { p_company: c.id });
