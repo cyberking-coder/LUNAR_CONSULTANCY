@@ -11,9 +11,9 @@ export async function POST(request: Request) {
   const r = invoiceArgs(await request.json().catch(() => null));
   if (!r.args) return fail(400, r.error);
   const db = adminDb();
-  const { data: billId, error } = await db.rpc("save_invoice", { p_bill: null, ...r.args });
+  const { data: billId, error } = await db.rpc("save_invoice", { p_company: p.company_id, p_bill: null, ...r.args });
   if (error) return fail(...invoiceError(error));
   let warning: string | undefined;
-  await generateBill(db, billId).catch((e: Error) => { warning = e.message; });
+  await generateBill(db, p.company_id, billId).catch((e: Error) => { warning = e.message; });
   return NextResponse.json({ ok: true, billId, warning }, { status: 201 });
 }

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { fail, isUuid, requireUser } from "@/lib/auth";
 import { reportPdf } from "@/lib/pdf";
-import { getIssuer, saveFile } from "@/lib/storage";
+import { filePath, getIssuer, saveFile } from "@/lib/storage";
 import { fmtMonth } from "@/lib/format";
-import { adminDb } from "@/lib/supabase/server";
+import { adminDb, userDb } from "@/lib/supabase/server";
 
 /** Body: { month: "2026-12", siteId? } */
 export async function POST(request: Request) {
@@ -16,16 +16,16 @@ export async function POST(request: Request) {
     let site: { name: string; code: string } | null = null;
     if (b.siteId) {
       if (!isUuid(b.siteId)) return fail(400, "Unknown site.");
-      site = (await db.from("sites").select("name, code").eq("id", b.siteId).maybeSingle()).data;
+      site = (await db.from("sites").select("name, code").eq("id", b.siteId).eq("company_id", p.company_id).maybeSingle()).data;
       if (!site) return fail(404, "Site not found.");
     }
-    const { data, error } = await db.rpc("monthly_report", { p_month: `${b.month}-01`, p_site: b.siteId || null });
+    const { data, error } = await (await userDb()).rpc("monthly_report", { p_month: `${b.month}-01`, p_site: b.siteId || null });
     if (error) throw new Error(error.message);
-    const mats = await db.from("material_rates").select("material, color");
+    const mats = await db.from("material_rates").select("material, color").eq("company_id", p.company_id);
     const colors = Object.fromEntries((mats.data ?? []).map((m) => [m.material, m.color]));
     const slug = site ? `-${site.code.replace(/[^\w-]/g, "_")}` : "";
-    const path = `monthly-reports/Monthly-Report-${b.month}${slug}.pdf`;
-    await saveFile(db, "monthly-report", path, `${fmtMonth(b.month)} · ${site?.name ?? "All sites"}`, reportPdf(await getIssuer(db), b.month, site?.name ?? "All sites", data, colors));
+    const path = filePath(p.company_id, "monthly-reports", `Monthly-Report-${b.month}${slug}.pdf`);
+    await saveFile(db, p.company_id, "monthly-report", path, `${fmtMonth(b.month)} · ${site?.name ?? "All sites"}`, reportPdf(await getIssuer(db, p.company_id), b.month, site?.name ?? "All sites", data, colors));
     return NextResponse.json({ ok: true, path }, { status: 201 });
   } catch (e) {
     return fail(500, (e as Error).message);

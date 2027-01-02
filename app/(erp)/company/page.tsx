@@ -1,11 +1,13 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ImageUp, Trash2 } from "lucide-react";
 import { api, q, useData } from "@/components/hooks";
-import { useToast } from "@/components/providers";
+import { useProfile, useToast } from "@/components/providers";
 import { Button, Card, Field, Form, Input, NumberInput, PageShell, Waiting } from "@/components/ui";
 import { db } from "@/lib/supabase/client";
 import type { Company } from "@/lib/types";
+
+const warnUnsaved = (e: BeforeUnloadEvent) => e.preventDefault();
 
 /** Any picture the browser can open becomes a PNG of at most 800 px, which every PDF reader can print. */
 async function toPng(file: File): Promise<string> {
@@ -21,33 +23,40 @@ async function toPng(file: File): Promise<string> {
   } catch { throw new Error("That file isn't a picture this browser can open. Use a PNG or JPG."); } finally { URL.revokeObjectURL(url); }
 }
 
+const never = () => () => {};
+
 export default function CompanyPage() {
-  const { data, error, reload } = useData("company", () => q<Company>(db().from("company_settings").select("*").eq("id", 1).single()));
+  const me = useProfile();
+  // Right after Create Account
+  const setup = useSyncExternalStore(never, () => new URLSearchParams(location.search).has("setup"), () => false);
+  const { data, error, reload } = useData("company", () => q<Company>(db().from("company_settings").select("*").eq("id", me.company_id!).single()));
   return (
-    <PageShell title="Company Profile" sub="Printed on every challan, invoice and report.">
-      {data ? <Profile key={data.updated_at} c={data} reload={reload} /> : <Waiting error={error} retry={reload} />}
+    <PageShell title={setup ? "Set up your company" : "Company Profile"} sub={setup ? "These details print on every challan, invoice and report. You can change them later from the account menu." : "Printed on every challan, invoice and report."}>
+      {data ? <Profile key={data.updated_at} c={data} setup={setup} reload={reload} /> : <Waiting error={error} retry={reload} />}
     </PageShell>
   );
 }
 
-function Profile({ c, reload }: { c: Company; reload: () => Promise<void> }) {
+function Profile({ c, setup, reload }: { c: Company; setup: boolean; reload: () => Promise<void> }) {
   const toast = useToast();
   const [logo, setLogo] = useState<string | null | undefined>(undefined); // undefined = unchanged, null = removed
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
     if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    window.addEventListener("beforeunload", warnUnsaved);
+    return () => window.removeEventListener("beforeunload", warnUnsaved);
   }, [dirty]);
   const shown = logo === undefined ? (c.logo_url ? `/api/company/logo?v=${encodeURIComponent(c.logo_url)}` : null) : logo;
   const b = c.bank_details;
   return (
     <Card>
       <div onInput={() => setDirty(true)}>
-        <Form submit="Save changes" onSubmit={async (f) => {
+        <Form submit={setup ? "Save and open the ERP" : "Save changes"} onSubmit={async (f) => {
           await api("/api/company", "PUT", { ...Object.fromEntries(f), logo });
-          setDirty(false); toast("Company Profile saved"); await reload();
+          setDirty(false);
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load, so the new name shows everywhere
+          if (setup) { window.removeEventListener("beforeunload", warnUnsaved); window.location.href = "/"; return; }
+          toast("Company Profile saved"); await reload();
         }}>
           <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
             {/* A white tile, because that is what the logo is printed on. */}

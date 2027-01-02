@@ -9,9 +9,10 @@ import { adminDb } from "@/lib/supabase/server";
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const p = await requireUser();
   if (p instanceof NextResponse) return p;
+  if (p.is_demo) return fail(403, "Site cameras can't be opened in the live demo.");
   const { id } = await params;
   if (!isUuid(id)) return fail(404, "Site not found.");
-  const { data } = await adminDb().from("sites").select("camera_stream_url").eq("id", id).maybeSingle();
+  const { data } = await adminDb().from("sites").select("camera_stream_url").eq("id", id).eq("company_id", p.company_id).maybeSingle();
   const url = data?.camera_stream_url ?? "";
   if (!/^https?:\/\//i.test(url) || /^https?:\/\/(169\.254\.|\[fe80)/i.test(url)) return fail(404, "This site has no camera stream address that a browser can show.");
 

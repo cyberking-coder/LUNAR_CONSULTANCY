@@ -1,21 +1,7 @@
 "use client";
-import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import { CircleCheck, TriangleAlert, X } from "lucide-react";
 import type { Profile } from "@/lib/types";
-
-// ---- demo mode, kept in this browser
-const listeners = new Set<() => void>();
-const subscribe = (fn: () => void) => {
-  listeners.add(fn);
-  window.addEventListener("storage", fn);
-  return () => { listeners.delete(fn); window.removeEventListener("storage", fn); };
-};
-const changed = () => listeners.forEach((l) => l());
-
-export function useDemoMode(): [boolean, (on: boolean) => void] {
-  const on = useSyncExternalStore(subscribe, () => localStorage.getItem("lunar-demo") === "1", () => false);
-  return [on, (v) => { localStorage.setItem("lunar-demo", v ? "1" : "0"); changed(); }];
-}
 
 // ---- signed-in profile
 const ProfileContext = createContext<Profile | null>(null);
@@ -25,6 +11,8 @@ export function useProfile(): Profile {
   if (!p) throw new Error("useProfile must be used on a signed-in page");
   return p;
 }
+/** True in a Live Demo workspace: alerts come quickly and trucks can be repeated. Never true for a real company. */
+export const useIsDemo = () => useProfile().is_demo;
 
 // ---- toasts
 type Toast = { id: number; text: string; tone: "ok" | "error" };

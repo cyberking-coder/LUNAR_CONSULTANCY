@@ -11,11 +11,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!isUuid(id)) return fail(404, "Bill not found.");
   const db = adminDb();
   try {
-    const { data } = await db.from("bills").select("id").eq("id", id).maybeSingle();
+    const { data } = await db.from("bills").select("id").eq("id", id).eq("company_id", p.company_id).maybeSingle();
     if (!data) return fail(404, "Bill not found.");
     const url = new URL(request.url);
-    if (url.searchParams.has("print")) return new Response(new Uint8Array(await generateBill(db, id, true)), { headers: { "content-type": "application/pdf", "content-disposition": "inline", "cache-control": "no-store" } });
-    const path = await generateBill(db, id);
+    if (url.searchParams.has("print")) return new Response(new Uint8Array(await generateBill(db, p.company_id, id, true)), { headers: { "content-type": "application/pdf", "content-disposition": "inline", "cache-control": "no-store" } });
+    const path = await generateBill(db, p.company_id, id);
     return NextResponse.redirect(await signedUrl(db, path, url.searchParams.has("download")));
   } catch (e) {
     return fail(500, (e as Error).message);

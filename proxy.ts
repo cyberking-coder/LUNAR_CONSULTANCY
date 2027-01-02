@@ -3,11 +3,15 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
 
+const DEVICE_ROUTES = new Set(["/api/anpr/scan", "/api/anpr/material", "/api/excavator/state", "/api/bridge", "/api/tracking/ping"]);
+/** Open to visitors: both create a login of their own. */
+const PUBLIC_ROUTES = new Set(["/api/signup", "/api/demo"]);
+
 export async function proxy(request: NextRequest) {
   if (!isConfigured) return NextResponse.next(); // the layout shows the setup screen
   const { pathname } = request.nextUrl;
-  // Checks its own x-api-key (or session) inside the route.
-  if (pathname === "/api/anpr/scan" && request.headers.has("x-api-key")) return NextResponse.next();
+  // Devices: these routes check the x-api-key themselves.
+  if (request.headers.has("x-api-key") && DEVICE_ROUTES.has(pathname)) return NextResponse.next();
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -31,12 +35,12 @@ export async function proxy(request: NextRequest) {
     response.cookies.getAll().forEach((c) => r.cookies.set(c));
     return r;
   };
-  if (!signedIn && pathname.startsWith("/api/")) return NextResponse.json({ error: "Please sign in." }, { status: 401 });
-  if (!signedIn && pathname !== "/login") return redirect("/login");
+  if (!signedIn && pathname.startsWith("/api/") && !PUBLIC_ROUTES.has(pathname)) return NextResponse.json({ error: "Please sign in." }, { status: 401 });
+  if (!signedIn && pathname !== "/login" && !PUBLIC_ROUTES.has(pathname)) return redirect("/login");
   if (signedIn && pathname === "/login") return redirect("/");
   return response;
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|ocr/|ocr-worker.mjs|.*\\.(?:png|jpg|svg|webmanifest)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|ocr/|media/|ocr-worker.mjs|.*\\.(?:png|jpg|svg|webmanifest)$).*)"],
 };

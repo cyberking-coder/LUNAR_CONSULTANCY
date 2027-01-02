@@ -6,7 +6,7 @@ import { fmtTime, n1 } from "@/lib/format";
 import type { Site, Vehicle } from "@/lib/types";
 import { api } from "./hooks";
 import { useMaterials } from "./materials";
-import { useDemoMode, useToast } from "./providers";
+import { useToast } from "./providers";
 import { Banner, Button, Card, Field, Input, NumberInput, Select } from "./ui";
 
 export type Capture = { photo: string; plate: string; confidence: number | null; material: string; bookedAt: number };
@@ -15,7 +15,6 @@ export type Saved = { loadId: string; challanNo: string; plateNumber: string; ma
 /** Check what the camera read in one captured picture, correct it if needed, and make the challan. */
 export function ConfirmScan({ capture, site, vehicles, onClose }: { capture: Capture; site: Site; vehicles: Vehicle[]; onClose: (saved?: Saved) => void }) {
   const toast = useToast();
-  const [demo] = useDemoMode();
   const { supply } = useMaterials();
   const [plate, setPlate] = useState(capture.plate);
   const [material, setMaterial] = useState(capture.material);
@@ -39,7 +38,7 @@ export function ConfirmScan({ capture, site, vehicles, onClose }: { capture: Cap
             plateNumber: plate, materialType: material || undefined, brass: vehicle ? undefined : Number(brass) || undefined, siteId: site.id, cameraId: site.camera_id ?? undefined,
             // A corrected plate is no longer the camera's reading.
             confidence: capture.plate && normal === capture.plate ? Math.min(1, capture.confidence ?? 0) : undefined,
-            source: "gate-camera", snapshotBase64: capture.photo, demoMode: demo,
+            source: "gate-camera", snapshotBase64: capture.photo,
           });
           toast(`${r.challanNo} saved for ${site.name}`);
           r.warnings.forEach((w) => toast(w, "error"));
@@ -50,7 +49,7 @@ export function ConfirmScan({ capture, site, vehicles, onClose }: { capture: Cap
         {vehicle || !normal ? <Field label="Capacity"><Input readOnly value={vehicle ? `${n1(vehicle.capacity_brass)} brass` : ""} className="font-mono" /></Field>
           : <Field label="Load (brass)" hint="This truck isn't in Vehicle Details."><NumberInput required min={0.1} max={50} value={brass} onChange={(e) => setBrass(e.target.value)} /></Field>}
         <Field label="Material" wide><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: vehicle ? `${vehicle.default_material} (usual material)` : "First in the list" }, ...supply.map((m) => ({ value: m, label: m }))]} /></Field>
-        <p className="text-sm text-muted sm:col-span-2">Site: {site.name}{site.camera_id && `, camera ${site.camera_id}`}</p>
+        <p className="text-sm text-muted sm:col-span-2">Site: {site.name}</p>
         <div className="flex flex-wrap gap-2 sm:col-span-2"><Button type="submit" kind="primary" busy={busy} disabled={!normal} className="flex-1"><FileCheck2 size={18} /> {busy ? "Saving…" : "Create challan"}</Button><Button onClick={() => onClose()}><RefreshCw size={17} /> Retake</Button></div>
       </form>
     </Card>

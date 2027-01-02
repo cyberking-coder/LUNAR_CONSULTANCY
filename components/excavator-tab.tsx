@@ -5,13 +5,16 @@ import { m3ToBrass, pitVolumeM3, thresholds } from "@/lib/domain";
 import { duration, fmtDate, fmtDateTime, n1, shortDuration } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { CameraSlot, ExcavationLoad, Machine, MachineState, Site, SiteProgress, Vehicle } from "@/lib/types";
+import { ExcavatorDays } from "./excavator-days";
 import { ExcavatorView } from "./excavator-view";
 import { CctvSlot, type Motion } from "./cctv-slot";
 import { q, qWrite, useData, useNow } from "./hooks";
-import { useDemoMode, useToast } from "./providers";
-import { ActionButton, Badge, Banner, Button, Card, Field, Form, Input, Modal, Plate, Progress, Select, Stat, Waiting } from "./ui";
+import { MonitorPill } from "./monitor-pill";
+import { useIsDemo, useToast } from "./providers";
+import { ActionButton, Badge, Banner, Button, Card, Field, Form, Input, Modal, NumberInput, Plate, Progress, Select, Stat, Waiting } from "./ui";
 
 const SHIFT_HOURS = 8;
+const SIZES = ["70", "110", "210", "300"];
 
 export function ExcavatorTab({ site, progress, onChange }: { site: Site; progress: SiteProgress; onChange: () => void }) {
   const [selected, setSelected] = useState("");
@@ -30,7 +33,8 @@ export function ExcavatorTab({ site, progress, onChange }: { site: Site; progres
   const refresh = async () => { await reload(); onChange(); };
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <MonitorPill site={site} />
         {data.machines.length > 1 && <Field label="Excavator"><Select value={machine?.id} onChange={(e) => setSelected(e.target.value)} options={data.machines.map((m) => ({ value: m.id, label: m.name }))} /></Field>}
         <Button small onClick={() => setAdding(true)} className="ml-auto"><Plus size={16} /> Add excavator</Button>
       </div>
@@ -50,7 +54,7 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
 }) {
   const now = useNow();
   const toast = useToast();
-  const [demo] = useDemoMode();
+  const demo = useIsDemo();
   const [auto, setAuto] = useState(false);
   const [plate, setPlate] = useState(vehicles[0]?.plate ?? "");
 
@@ -136,8 +140,13 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
             <Stat label="Total idle time" value={duration(idle)} note={`${Math.round(idlePct)}% of shift time`} />
           </dl>
           <div className="mt-4 grid grid-cols-2 gap-3">
+            <Field label="Size"><Select value={SIZES.includes(m.poclain_size) ? m.poclain_size : "custom"} options={[...SIZES, { value: "custom", label: SIZES.includes(m.poclain_size) ? "Custom" : `Custom: ${m.poclain_size}` }]} onChange={(e) => {
+              const size = e.target.value === "custom" ? window.prompt("Excavator size", m.poclain_size)?.trim().slice(0, 20) : e.target.value;
+              if (size) update({ poclain_size: size }).catch((er: Error) => toast(er.message, "error"));
+            }} /></Field>
             <Field label="Attachment"><Select value={m.attachment} options={["Bucket", "Breaker"]} onChange={(e) => { update({ attachment: e.target.value as Machine["attachment"] }).catch((er: Error) => toast(er.message, "error")); }} /></Field>
             <Field label="Operator"><Input key={m.operator} defaultValue={m.operator} onBlur={(e) => { if (e.target.value !== m.operator) update({ operator: e.target.value }).catch((er: Error) => toast(er.message, "error")); }} /></Field>
+            <Field label="Hourly rate (₹/hr)"><NumberInput key={m.hourly_rate} defaultValue={m.hourly_rate} className="font-mono" onBlur={(e) => { const v = Number(e.target.value); if (e.target.value !== "" && v >= 0 && v !== Number(m.hourly_rate)) update({ hourly_rate: v }).then(() => toast("Hourly rate saved. It applies from today."), (er: Error) => toast(er.message, "error")); }} /></Field>
           </div>
           {demo && <ActionButton small className="mt-4" done="Machine set to idle. The alert appears after 15 seconds." action={() => setState("Idle")}><Zap size={16} /> Trigger idle alert</ActionButton>}
         </Card>
@@ -176,6 +185,8 @@ function Monitor({ site, progress, machine: m, machines, slots, trucks, vehicles
             <ActionButton disabled={!taskSecs} action={() => update({ task_started_at: null, task_seconds: 0 })}><RotateCcw size={18} /> Reset</ActionButton>
           </div>
         </Card>
+
+        <ExcavatorDays machine={m} />
       </div>
     </>
   );

@@ -26,8 +26,8 @@ export function AccountMenu() {
       {open && (
         <div className="absolute right-0 z-30 mt-2 w-72 overflow-hidden rounded-sm border border-edge bg-card shadow-xl">
           <div className="border-b border-line px-4 py-3">
-            <p className="font-semibold break-words">{p.full_name || p.login_id}</p>
-            <p className="text-sm break-all text-muted">User ID: {p.login_id}</p>
+            <p className="font-semibold break-words">{p.is_demo ? "Live demo" : p.full_name || p.login_id}</p>
+            <p className="text-sm break-all text-muted">{p.is_demo ? "Sample data. Changes are removed after a day." : `User ID: ${p.login_id}`}</p>
           </div>
           <Link href="/company" className={item}><Building2 size={18} /> Company Profile</Link>
           <Link href="/gate-camera" className={item}><Camera size={18} /> Gate Camera</Link>
@@ -36,7 +36,7 @@ export function AccountMenu() {
           <button className={`${item} border-t border-line`} onClick={async () => {
             const { error } = await db().auth.signOut({ scope: "local" });
             if (error) toast(error.message, "error"); else window.location.assign("/login");
-          }}><LogOut size={18} /> Sign Out</button>
+          }}><LogOut size={18} /> {p.is_demo ? "Exit demo" : "Sign Out"}</button>
         </div>
       )}
     </div>

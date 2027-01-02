@@ -32,7 +32,7 @@ const email = (id.includes("@") ? id : `${id}@lunar-erp.local`).toLowerCase();
 const loginId = id.includes("@") ? email : id.toUpperCase();
 const attrs = { password, email_confirm: true, app_metadata: { role }, ...(name && { user_metadata: { full_name: name } }) };
 
-const { data: existing, error: lookup } = await db.from("profiles").select("id").eq("login_id", loginId).maybeSingle();
+const { data: existing, error: lookup } = await db.from("profiles").select("id, company_id").eq("login_id", loginId).maybeSingle();
 if (lookup) {
   console.error(`Could not read profiles: ${lookup.message}\n${/api key|jwt/i.test(lookup.message) ? "Check SUPABASE_SERVICE_ROLE_KEY in .env.local: copy the service_role (secret) key from Project Settings > API." : "Have you run supabase/schema.sql in the SQL Editor?"}`);
   process.exit(1);
@@ -44,7 +44,7 @@ if (error) {
   console.error("Failed:", error.message);
   process.exit(1);
 }
-const { error: pErr } = await db.from("profiles").update({ role, ...(name && { full_name: name }) }).eq("id", data.user.id);
+const { error: pErr } = await db.from("profiles").update({ role, company_id: existing?.company_id ?? 1, ...(name && { full_name: name }) }).eq("id", data.user.id);
 if (pErr) {
   console.error("User saved, but it has no access yet:", pErr.message);
   process.exit(1);

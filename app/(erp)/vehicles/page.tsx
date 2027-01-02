@@ -25,7 +25,7 @@ export default function VehiclesPage() {
 
   return (
     <PageShell title="Vehicle Details" wide action={tab === "master" && <Button kind="primary" onClick={() => setEditing("new")}><Plus size={18} /> Add vehicle</Button>}>
-      <Tabs label="Vehicle sections" value={tab} onChange={setTab} tabs={[{ id: "master", label: "Vehicle Master & Compliance Alerts" }, { id: "live", label: "Live Fleet Tracking" }]} />
+      <Tabs label="Vehicle sections" value={tab} onChange={setTab} tabs={[{ id: "master", label: "Vehicles & Expiry Alerts" }, { id: "live", label: "Live Fleet Tracking" }]} />
       {!data || !sorted ? <Waiting error={error} retry={reload} /> : tab === "live" ? <TrackingTab vehicles={data} /> : (
         <div className="space-y-4">
           {urgent.length > 0 && <Banner tone="critical"><b>Renew now.</b> {urgent.join(" · ")}</Banner>}
@@ -36,7 +36,7 @@ export default function VehiclesPage() {
                 <div className="flex flex-wrap items-center gap-3"><Plate big>{x.plate}</Plate><b className="font-mono text-xl">{n1(x.capacity_brass)} brass</b>
                   <span className="ml-auto flex"><Button small kind="quiet" onClick={() => setEditing(x)} aria-label={`Edit ${x.plate}`}><Pencil size={17} /></Button><Button small kind="quiet" onClick={() => setDeleting(x)} aria-label={`Delete ${x.plate}`}><Trash2 size={17} /></Button></span></div>
                 <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1"><MaterialTag>{x.default_material}</MaterialTag></p>
-                <p className="mt-1 text-sm text-muted">{n1(x.mileage_kmpl)} km/L · {n1(x.tank_litres)} L tank · {n1(x.fuel_level_pct)}% fuel</p>
+                <p className="mt-1 text-sm text-muted">{n1(x.mileage_kmpl)} km/L · {n1(x.tank_litres)} L tank · {n1(x.fuel_level_pct)}% fuel{x.tracker_device_id && <> · GPS <span className="font-mono">{x.tracker_device_id}</span></>}</p>
                 <dl className="mt-4 space-y-2 border-t border-line pt-3">
                   {vehicleAlerts(x).map((a) => (
                     <div key={a.label} className="flex flex-wrap items-center gap-x-3 gap-y-1"><dt className="w-20 font-medium">{a.label}</dt><dd className="text-muted">{a.date ? fmtDate(a.date) : "No date"}</dd>
@@ -55,7 +55,7 @@ export default function VehiclesPage() {
           if (!plate) throw new Error("Enter a valid plate, for example MH 12 CT 0705.");
           const num = (k: string) => Number(f.get(k));
           const row = { plate, default_material: f.get("default_material"), capacity_brass: num("capacity_brass"), mileage_kmpl: num("mileage_kmpl"), tank_litres: num("tank_litres"), fuel_level_pct: num("fuel_level_pct"),
-            puc_expiry: f.get("puc_expiry") || null, insurance_expiry: f.get("insurance_expiry") || null, passing_expiry: f.get("passing_expiry") || null };
+            puc_expiry: f.get("puc_expiry") || null, insurance_expiry: f.get("insurance_expiry") || null, passing_expiry: f.get("passing_expiry") || null, tracker_device_id: String(f.get("tracker_device_id")).trim() };
           if (v) await qWrite(db().from("vehicles").update(row).eq("id", v.id).select("id")); else await q(db().from("vehicles").insert(row));
           setEditing(null); reload();
         }}>
@@ -68,6 +68,7 @@ export default function VehiclesPage() {
           <Field label="PUC expiry"><Input type="date" name="puc_expiry" defaultValue={v?.puc_expiry ?? ""} /></Field>
           <Field label="Insurance expiry"><Input type="date" name="insurance_expiry" defaultValue={v?.insurance_expiry ?? ""} /></Field>
           <Field label="Passing / fitness expiry"><Input type="date" name="passing_expiry" defaultValue={v?.passing_expiry ?? ""} /></Field>
+          <Field label="Tracker Device ID" wide hint="Filled in by itself when a phone is paired on the GPS Tracker page. For a GPS device, type its ID."><Input name="tracker_device_id" maxLength={60} defaultValue={v?.tracker_device_id} autoComplete="off" spellCheck={false} className="font-mono" /></Field>
         </Form>
       </Modal>
       {deleting && <Confirm title={`Delete ${deleting.plate}?`} label="Delete vehicle" onClose={() => setDeleting(null)} body="The truck and its GPS history will be removed. Its past loads, challans and bills stay."

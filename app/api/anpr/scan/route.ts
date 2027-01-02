@@ -1,32 +1,29 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { NextResponse } from "next/server";
-import { fail, isUuid, requireUser } from "@/lib/auth";
+import { after, NextResponse } from "next/server";
+import { fail, isUuid, requireDevice, requireUser } from "@/lib/auth";
 import { findSite, normalizePlate } from "@/lib/domain";
-import { missingEnv } from "@/lib/env";
-import { BUCKET, generateChallan, imageType } from "@/lib/storage";
+import { BUCKET, filePath, generateChallan, imageType } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
 import type { Load } from "@/lib/types";
 
 const MAX_SNAPSHOT = 8 * 1024 * 1024;
-const sha = (s: string) => createHash("sha256").update(s).digest();
 
 /**
  * Gate scan. Called by the phone-camera bridge (x-api-key) or by a signed-in user.
- * Body: { plateNumber, materialType?, site?, cameraId?, confidence?, snapshotBase64? }
+ * Body: { plateNumber, materialType?, siteId?, site?, cameraId?, confidence?, snapshotBase64? }
  * `site` is a name or code ("Site A"); without it the camera ID decides the site.
- * Signed-in users may also send { siteId, brass, demoMode, source }.
+ * Signed-in users may also send { brass, source }.
  */
 export async function POST(request: Request) {
   const key = request.headers.get("x-api-key");
-  let userId: string | null = null;
+  let userId: string | null = null, company: number, demo = false;
   if (key !== null) {
-    const missing = missingEnv();
-    if (missing.length) return fail(503, `The server is missing settings: ${missing.join(", ")}`);
-    if (!timingSafeEqual(sha(key), sha(process.env.ANPR_WEBHOOK_SECRET!))) return fail(401, "Wrong x-api-key.");
+    const c = await requireDevice(request);
+    if (c instanceof NextResponse) return c;
+    company = c;
   } else {
     const p = await requireUser();
     if (p instanceof NextResponse) return p;
-    userId = p.id;
+    userId = p.id; company = p.company_id; demo = p.is_demo;
   }
 
   const body = await request.json().catch(() => null);
@@ -50,26 +47,26 @@ export async function POST(request: Request) {
 
   const db = adminDb();
   if (material) {
-    const list = await db.from("material_rates").select("material").eq("kind", "supply").eq("active", true);
+    const list = await db.from("material_rates").select("material").eq("company_id", company).eq("kind", "supply").eq("active", true);
     if (list.error) return fail(500, list.error.message);
     const names = list.data.map((m) => m.material as string);
     if (!names.includes(material)) return fail(400, `materialType must be one of: ${names.join(", ")}`);
   }
   let siteId: string | null = body.siteId || null;
   if (!siteId && typeof body.site === "string" && body.site.trim()) {
-    const { data: sites, error } = await db.from("sites").select("id, name, code");
+    const { data: sites, error } = await db.from("sites").select("id, name, code").eq("company_id", company);
     if (error) return fail(500, error.message);
     siteId = findSite(sites, body.site)?.id ?? null;
     if (!siteId) return fail(422, `No single site matches "${body.site}". Sites: ${sites.map((s) => s.name).join(", ")}`, { code: "UNKNOWN_SITE" });
   }
   const auto = !!userId && body.source === "auto-camera";
   const { data: result, error } = await db.rpc("record_gate_scan", {
-    p_plate: plate, p_material: material, p_site: siteId,
+    p_company: company, p_plate: plate, p_material: material, p_site: siteId,
     p_camera: typeof body.cameraId === "string" && body.cameraId ? body.cameraId.slice(0, 60) : null,
     p_confidence: confidence, p_brass: brass, p_user: userId,
     p_source: !userId ? "anpr" : auto ? "auto-camera" : body.source === "gate-camera" ? "gate-camera" : "simulator",
     p_by_camera: auto,
-    p_bypass: !!userId && !auto && body.demoMode === true, // a camera can never skip the cooldown
+    p_bypass: demo && !auto, // only the live demo may repeat a truck straight away
   });
   if (error) return fail(500, error.message);
 
@@ -77,11 +74,13 @@ export async function POST(request: Request) {
     case "duplicate":
       return fail(409, `${plate} was already scanned. Try again in ${result.retry_after}s.`, { code: "DUPLICATE", plateNumber: plate, retryAfter: result.retry_after });
     case "unknown_vehicle":
-      return fail(422, `${plate} is not in Vehicle Master, so its capacity is unknown.`, { code: "UNKNOWN_VEHICLE", plateNumber: plate });
+      return fail(422, `${plate} is not in Vehicle Details, so its capacity is unknown.`, { code: "UNKNOWN_VEHICLE", plateNumber: plate });
     case "unknown_camera":
       return fail(422, `Camera "${body.cameraId}" is not linked to any site.`, { code: "UNKNOWN_CAMERA" });
     case "camera_mismatch":
       return fail(422, `Camera "${body.cameraId}" belongs to a different site. Check the camera ID in that site's settings.`, { code: "CAMERA_MISMATCH" });
+    case "excavation_site":
+      return fail(422, "This site is Excavation Only, so no material is received there. Change its type with Edit site.", { code: "EXCAVATION_SITE" });
     case "no_active_site":
       return fail(422, "This site is not Active, so its gate is closed. Change its status under Ongoing Sites.", { code: "NO_ACTIVE_SITE" });
   }
@@ -90,15 +89,12 @@ export async function POST(request: Request) {
   const load = result.load as Load;
   const warnings: string[] = [];
   if (photo) {
-    const path = `snapshots/${load.challan_no}.${photo.ext}`;
+    const path = filePath(company, "snapshots", `${load.challan_no}.${photo.ext}`);
     const up = await db.storage.from(BUCKET).upload(path, photo.data, { contentType: photo.mime, upsert: true });
     const saved = up.error ?? (await db.from("material_loads").update({ snapshot_path: path }).eq("id", load.id)).error;
     if (saved) warnings.push(`Snapshot not saved: ${saved.message}`);
   }
-  try {
-    await generateChallan(db, load.id);
-  } catch (e) {
-    warnings.push(`Challan PDF not saved: ${(e as Error).message}`);
-  }
+  // The challan is filed in the background. Opening it prints it again, so a failure here loses nothing.
+  after(() => generateChallan(db, company, load.id).then(() => {}, (e: Error) => console.error("Challan not saved:", e.message)));
   return NextResponse.json({ ok: true, loadId: load.id, challanNo: load.challan_no, plateNumber: load.plate, material: load.material, brass: load.brass, siteId: load.site_id, entryAt: load.entry_at, warnings }, { status: 201 });
 }

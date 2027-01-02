@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
 import { fail, requireUser } from "@/lib/auth";
-import { BUCKET, saveFile } from "@/lib/storage";
+import { BUCKET, filePath, saveFile } from "@/lib/storage";
 import { adminDb } from "@/lib/supabase/server";
 
 const cutoffFor = (days: unknown) => {
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   if (p instanceof NextResponse) return p;
   const cutoff = cutoffFor(new URL(request.url).searchParams.get("days"));
   if (!cutoff) return fail(400, "days must be 1 or more.");
-  const { data, error } = await adminDb().rpc("raw_log_stats", { p_cutoff: cutoff });
+  const { data, error } = await adminDb().rpc("raw_log_stats", { p_company: p.company_id, p_cutoff: cutoff });
   return error ? fail(500, error.message) : NextResponse.json({ cutoff, ...data });
 }
 
@@ -31,13 +31,13 @@ export async function POST(request: Request) {
   if (!cutoff) return fail(400, "days must be 1 or more.");
   const db = adminDb();
   try {
-    const { data: stats, error: sErr } = await db.rpc("raw_log_stats", { p_cutoff: cutoff });
+    const { data: stats, error: sErr } = await db.rpc("raw_log_stats", { p_company: p.company_id, p_cutoff: cutoff });
     if (sErr) throw new Error(sErr.message);
 
     const archive: Record<string, unknown[]> = { gps_pings: [], anpr_scans: [] };
     for (const table of Object.keys(archive)) {
       for (let after = 0; ; ) {
-        const { data, error } = await db.rpc("export_raw_logs", { p_table: table, p_cutoff: cutoff, p_after: after });
+        const { data, error } = await db.rpc("export_raw_logs", { p_company: p.company_id, p_table: table, p_cutoff: cutoff, p_after: after });
         if (error) throw new Error(error.message);
         if (!data.length) break;
         for (const row of data) archive[table].push(row);
@@ -50,17 +50,17 @@ export async function POST(request: Request) {
     if (rows) {
       const gz = gzipSync(JSON.stringify({ cutoff, ...archive }));
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      archivePath = `monthly-reports/archive/raw-logs-${stamp}.json.gz`;
+      archivePath = filePath(p.company_id, "monthly-reports", `archive/raw-logs-${stamp}.json.gz`);
       archiveBytes = gz.length;
       // If this throws, nothing has been deleted.
-      await saveFile(db, "archive", archivePath, `Raw logs before ${cutoff.slice(0, 10)} (${rows} rows)`, gz, "application/gzip");
-      const { error } = await db.rpc("purge_raw_logs", { p_cutoff: cutoff });
+      await saveFile(db, p.company_id, "archive", archivePath, `Raw logs before ${cutoff.slice(0, 10)} (${rows} rows)`, gz, "application/gzip");
+      const { error } = await db.rpc("purge_raw_logs", { p_company: p.company_id, p_cutoff: cutoff });
       if (error) throw new Error(error.message);
     }
 
     let snapshots = 0;
     while (b.includeSnapshots === true) {
-      const { data, error } = await db.from("material_loads").select("id, snapshot_path").not("snapshot_path", "is", null).lt("entry_at", cutoff).limit(100);
+      const { data, error } = await db.from("material_loads").select("id, snapshot_path").eq("company_id", p.company_id).not("snapshot_path", "is", null).lt("entry_at", cutoff).limit(100);
       if (error) throw new Error(error.message);
       if (!data.length) break;
       const rm = await db.storage.from(BUCKET).remove(data.map((r) => r.snapshot_path as string));

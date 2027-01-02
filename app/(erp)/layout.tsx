@@ -5,6 +5,6 @@ import { currentProfile } from "@/lib/auth";
 
 export default async function ErpLayout({ children }: { children: React.ReactNode }) {
   const profile = await currentProfile();
-  if (!profile?.role) return <NoAccess loginId={profile?.login_id} />;
+  if (!profile?.role || !profile.company_id) return <NoAccess loginId={profile?.login_id} />;
   return <ProfileProvider value={profile}><MaterialsProvider>{children}</MaterialsProvider></ProfileProvider>;
 }

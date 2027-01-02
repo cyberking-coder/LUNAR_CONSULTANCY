@@ -23,7 +23,7 @@ export function invoiceArgs(b: Record<string, unknown> | null) {
     if (!validDate(r.date)) return { error: `Row ${n + 1}: enter a date.` };
     if (!(quantity > 0 && quantity <= 100_000)) return { error: `Row ${n + 1}: the quantity must be more than 0.` };
     if (r.rate === "" || r.rate == null || !(rate >= 0 && rate <= 10_000_000)) return { error: `Row ${n + 1}: enter a rate.` };
-    items.push({ load_id: isUuid(r.load_id) ? r.load_id : null, exc_id: isUuid(r.exc_id) ? r.exc_id : null, description, date: r.date, challan_no: String(r.challan_no ?? "").trim().slice(0, 40), quantity: Math.round(quantity * 1000) / 1000, rate: Math.round(rate * 100) / 100 });
+    items.push({ load_id: isUuid(r.load_id) ? r.load_id : null, exc_id: isUuid(r.exc_id) ? r.exc_id : null, hour_id: isUuid(r.hour_id) ? r.hour_id : null, unit: r.unit === "HRS" ? "HRS" : "BRASS", description, date: r.date, challan_no: String(r.challan_no ?? "").trim().slice(0, 40), quantity: Math.round(quantity * 1000) / 1000, rate: Math.round(rate * 100) / 100 });
   }
   const month = typeof b.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(b.month) ? `${b.month}-01` : null;
   return { args: { p_site: b.siteId, p_no: no, p_date: b.billDate, p_month: month, p_items: groupItems(items).map((g) => g.item), p_cgst: cgst, p_sgst: sgst } };

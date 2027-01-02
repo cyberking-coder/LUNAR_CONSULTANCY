@@ -4,27 +4,28 @@ export type Role = "Admin";
 export type BankDetails = { bank_name: string; account_no: string; ifsc: string; branch: string };
 export type Company = {
   company_name: string; tagline: string; address: string; phone: string; email: string; gstin: string; bank_details: BankDetails;
-  logo_url: string; cgst_percent: number; sgst_percent: number; invoice_prefix: string; updated_at: string;
+  logo_url: string; cgst_percent: number; sgst_percent: number; invoice_prefix: string; updated_at: string; bridge_key: string;
 };
 /** Name from the Admin's material list. */
 export type Material = string;
 export type MaterialInfo = { material: string; kind: "supply" | "excavation"; active: boolean; color: number };
 
-export type Profile = { id: string; login_id: string; full_name: string; role: Role | null };
+export type Profile = { id: string; login_id: string; full_name: string; role: Role | null; company_id: number | null; is_demo: boolean; company_name: string };
 
 export type Client = { id: string; name: string; contact_person: string; phone: string; email: string; address: string; gstin: string };
 export type PaymentStatus = "Paid" | "Partial" | "Pending" | "No bills";
 export type ClientSummary = { client_id: string; site_count: number; total_billed: number; balance: number; payment_status: PaymentStatus };
 
 export type LatLng = [number, number];
+export const SITE_TYPES = ["Material Supply Only", "Excavation Only", "Both"] as const;
 export type Site = {
   id: string; client_id: string | null; code: string; name: string; location: string;
-  status: "Active" | "On Hold" | "Completed";
+  status: "Active" | "On Hold" | "Completed"; site_type: (typeof SITE_TYPES)[number];
   area_sqft: number; layer_thickness_in: number; target_brass: number; target_is_manual: boolean;
   exc_length_m: number; exc_breadth_m: number; exc_depth_m: number; exc_target_date: string | null;
   lat: number | null; lng: number | null; crusher_name: string; crusher_lat: number | null; crusher_lng: number | null;
   route: LatLng[] | null; distance_km: number; created_at: string;
-  camera_id: string | null; camera_stream_url: string;
+  camera_id: string | null; camera_stream_url: string; camera_label: string; camera_seen_at: string | null;
 };
 export type SiteProgress = {
   site_id: string; delivered_brass: number; load_count: number; unbilled_loads: number;
@@ -34,7 +35,7 @@ export type SiteProgress = {
 export type Vehicle = {
   id: string; plate: string; plate_key: string; default_material: Material;
   capacity_brass: number; mileage_kmpl: number; tank_litres: number; fuel_level_pct: number;
-  puc_expiry: string | null; insurance_expiry: string | null; passing_expiry: string | null;
+  puc_expiry: string | null; insurance_expiry: string | null; passing_expiry: string | null; tracker_device_id: string;
 };
 export type VehicleStatus = {
   vehicle_id: string; lat: number; lng: number; speed_kmh: number; halted_since: string | null;
@@ -49,8 +50,8 @@ export type Load = {
 export type ExcavationLoad = { id: string; site_id: string; machine_id: string | null; plate: string; brass: number; exit_at: string; bill_id: string | null };
 
 export type BillLine = { material: string; trips: number; brass: number; rate: number; gst_percent: number; amount: number };
-/** One printed row. load_id / exc_id tie it to the trip it bills; both are empty on rows typed by hand. */
-export type BillItem = { load_id: string | null; exc_id: string | null; description: string; date: string; challan_no: string; quantity: number; rate: number };
+/** One printed row. load_id / exc_id / hour_id tie it to the trip or excavator day it bills; all are empty on rows typed by hand. */
+export type BillItem = { load_id: string | null; exc_id: string | null; hour_id?: string | null; unit?: "BRASS" | "HRS"; description: string; date: string; challan_no: string; quantity: number; rate: number };
 export type Bill = {
   id: string; bill_no: string; client_id: string; site_id: string; bill_date: string; lines: BillLine[]; items: BillItem[]; month: string | null;
   cgst_percent: number; sgst_percent: number; cgst: number; sgst: number;
@@ -60,9 +61,14 @@ export type Rate = MaterialInfo & { rate_per_brass: number };
 
 export type MachineState = "Working" | "Idle" | "Off";
 export type Machine = {
-  id: string; site_id: string; name: string; operator: string; attachment: "Bucket" | "Breaker";
+  id: string; site_id: string; name: string; operator: string; attachment: "Bucket" | "Breaker"; poclain_size: string; hourly_rate: number;
   state: MachineState; state_since: string; working_seconds: number; idle_seconds: number;
   task_title: string; task_seconds: number; task_started_at: string | null;
+};
+/** One excavator's work on one day, and its daily challan. */
+export type ExcavatorDay = {
+  id: string; challan_no: string; site_id: string; machine_id: string | null; work_date: string; machine_name: string; operator: string;
+  poclain_size: string; attachment: string; hourly_rate: number; hours_worked: number; hours_is_manual: boolean; bill_id: string | null;
 };
 export type CameraSlot = { id: string; site_id: string; camera_id: string; kind: "excavator"; label: string; stream_url: string };
 

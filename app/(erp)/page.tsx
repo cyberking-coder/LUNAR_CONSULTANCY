@@ -3,8 +3,8 @@ import Link from "next/link";
 import { ChevronRight, FileText, HardHat, Truck, Users, type LucideIcon } from "lucide-react";
 import { AccountMenu } from "@/components/account-menu";
 import { q, useData } from "@/components/hooks";
-import { OperationsHero } from "@/components/operations-hero";
-import { useDemoMode } from "@/components/providers";
+import { useProfile } from "@/components/providers";
+import { SiteBackground } from "@/components/site-background";
 import { Badge, Button } from "@/components/ui";
 import { vehicleAlerts, type Level } from "@/lib/domain";
 import { inr, n1 } from "@/lib/format";
@@ -15,19 +15,20 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 async function loadHome() {
   const s = db();
-  const [sites, progress, vehicles, clients, docs] = await Promise.all([
+  const count = (table: string) => s.from(table).select("id", { count: "exact", head: true });
+  const [sites, progress, vehicles, clients, loads, days, bills] = await Promise.all([
     q<Site[]>(s.from("sites").select("*").eq("status", "Active").order("created_at")),
     q<SiteProgress[]>(s.from("site_progress").select("*")),
     q<Vehicle[]>(s.from("vehicles").select("*")),
     q<ClientSummary[]>(s.from("client_summary").select("*")),
-    s.from("documents").select("id", { count: "exact", head: true }).neq("kind", "archive"),
+    count("material_loads"), count("excavator_challans"), count("bills"),
   ]);
-  if (docs.error) throw new Error("Could not count documents");
-  return { sites, progress, vehicles, clients, docs: docs.count ?? 0 };
+  if (loads.error || days.error || bills.error) throw new Error("Could not count documents. If you have just updated the ERP, run supabase/schema.sql again in Supabase.");
+  return { sites, progress, vehicles, clients, challans: (loads.count ?? 0) + (days.count ?? 0), bills: bills.count ?? 0 };
 }
 
 export default function Home() {
-  const [demo, setDemo] = useDemoMode();
+  const me = useProfile();
   const { data, error, reload } = useData("home", loadHome, 10_000);
 
   const first = data?.sites[0];
@@ -39,38 +40,36 @@ export default function Home() {
 
   const cards: { href: string; icon: LucideIcon; title: string; sub?: string; badge?: string | number; tone: Level }[] = [
     { href: "/sites", icon: HardHat, title: "Ongoing Sites", tone: "ok", badge: data && `${data.sites.length} live`,
-      sub: data && [plural(data.sites.length, "active site"), first && fp && `${shortName}: ${n1(fp.delivered_brass)} of ${n1(first.target_brass)} brass`].filter(Boolean).join(" · ") },
-    { href: "/vehicles", icon: Truck, title: "Vehicle Details", tone: expiring ? "critical" : "ok", badge: data && (expiring ? `${expiring} expiring` : "All valid"),
-      sub: data && `${plural(data.vehicles.length, "vehicle")} · ${expiring ? `${expiring} expiring soon` : "no urgent renewals"}` },
-    { href: "/clients", icon: Users, title: "Clients", tone: due > 0 ? "warning" : "ok", badge: data && (due > 0 ? `${inr(due)} due` : "All paid"),
+      sub: data && (first && fp ? `${shortName}: ${n1(fp.delivered_brass)} of ${n1(first.target_brass)} brass` : "Add your first site") },
+    { href: "/vehicles", icon: Truck, title: "Vehicle Details", tone: expiring ? "critical" : data?.vehicles.length ? "ok" : "unknown", badge: data && (expiring ? `${expiring} expiring` : plural(data.vehicles.length, "truck")),
+      sub: data && (data.vehicles.length ? `${plural(data.vehicles.length, "vehicle")} · ${expiring ? `${expiring} expiring soon` : "no urgent renewals"}` : "Add your first truck") },
+    { href: "/clients", icon: Users, title: "Clients", tone: due > 0 ? "warning" : "unknown", badge: data && (due > 0 ? `${inr(due)} due` : plural(data.clients.length, "client")),
       sub: data && `${plural(data.clients.length, "client")} · ${plural(linked, "linked site")}` },
-    { href: "/documents", icon: FileText, title: "Documents", tone: "unknown", badge: data && plural(data.docs, "PDF"),
-      sub: data && `Bills, Reports, Challans · ${plural(data.docs, "PDF")} stored` },
+    { href: "/documents", icon: FileText, title: "Documents", tone: "unknown", badge: data && plural(data.challans, "challan"),
+      sub: data && `Bills, Reports, Challans · ${plural(data.bills, "bill")}` },
   ];
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pb-8">
-      <header className="flex items-center gap-3 py-5">
-        <h1 className="text-2xl font-bold sm:text-3xl">LUNAR ERP</h1>
-        <button role="switch" aria-checked={demo} onClick={() => setDemo(!demo)} title="Shortens the halt alert to 10 seconds and the idle alert to 15 seconds, and shows one-click demo buttons"
-          className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-sm font-medium ${demo ? "border-accent text-ink" : "border-edge text-muted hover:text-ink"}`}>
-          <span className={`size-2 rounded-full ${demo ? "bg-accent" : "bg-edge"}`} /> Demo Mode
-        </button>
-        <span className="flex-1" />
+    <div className="mx-auto flex h-dvh min-h-[28rem] max-w-3xl flex-col px-5 pb-5 sm:px-8 sm:pb-8">
+      <SiteBackground />
+      <header className="flex shrink-0 items-center gap-3 py-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-bold sm:text-3xl">LUNAR ERP</h1>
+          <p className="truncate text-sm text-muted">{me.company_name || "Add your company name in Company Profile"}</p>
+        </div>
         <AccountMenu />
       </header>
       {error && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-sm bg-crit-bg px-4 py-3 text-crit"><span>Couldn&apos;t load live figures. {error}</span><Button small onClick={reload}>Try again</Button></div>}
-      <OperationsHero />
-      <main className="flex flex-col gap-3 sm:gap-4">
+      <main className="flex min-h-0 flex-1 flex-col justify-center gap-3 sm:gap-4">
         {cards.map(({ href, icon: Icon, title, sub, badge, tone }) => (
-          <Link key={href} href={href} className="bracket group flex min-h-28 items-center gap-4 rounded-sm border border-line bg-card px-4 py-4 sm:min-h-30 sm:gap-6 sm:px-6">
-            <span className="grid size-12 shrink-0 place-items-center rounded-sm border border-line bg-sunk text-accent sm:size-14"><Icon size={28} strokeWidth={1.8} /></span>
+          <Link key={href} href={href} className="bracket glass group flex min-h-20 flex-1 items-center gap-4 rounded-sm px-4 py-2 sm:max-h-36 sm:gap-6 sm:px-6">
+            <span className="grid size-12 shrink-0 place-items-center rounded-sm border border-white/15 bg-black/40 text-accent sm:size-14"><Icon size={28} strokeWidth={1.8} /></span>
             <span className="min-w-0 flex-1">
               <span className="block font-display text-2xl leading-tight font-semibold sm:text-3xl">{title}</span>
-              {sub ? <span className="mt-1 block text-[0.95rem] text-muted">{sub}</span> : <span className="mt-2 block h-4 w-44 max-w-full animate-pulse rounded bg-line" />}
+              {sub ? <span className="mt-0.5 block truncate text-[0.95rem] text-[#b6bcc5]">{sub}</span> : <span className="mt-2 block h-4 w-44 max-w-full animate-pulse rounded bg-line" />}
             </span>
             {badge !== undefined && <span className="shrink-0 font-mono"><Badge tone={tone} icon={false}>{badge}</Badge></span>}
-            <ChevronRight size={20} className="hidden shrink-0 text-muted group-hover:text-ink sm:block" />
+            <ChevronRight size={20} className="hidden shrink-0 text-muted group-hover:text-accent sm:block" />
           </Link>
         ))}
       </main>

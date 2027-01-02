@@ -38,8 +38,8 @@ export default function SitesPage() {
                   </span>
                   <span className="block text-muted">{data.clients.find((c) => c.id === s.client_id)?.name ?? "No client linked"}{s.location && ` · ${s.location}`}</span>
                   <span className="mt-4 grid gap-4 sm:grid-cols-2">
-                    <span><span className="mb-1.5 flex justify-between text-sm"><span>Material delivered</span><span className="tabular-nums">{n1(p?.delivered_brass ?? 0)} / {n1(s.target_brass)} brass</span></span><Progress label={`${s.name} material delivered`} value={p?.delivered_brass ?? 0} max={s.target_brass} /></span>
-                    {pit > 0 && <span><span className="mb-1.5 flex justify-between text-sm"><span>Murrum removed</span><span className="tabular-nums">{n1(p?.excavated_brass ?? 0)} / {n1(pit)} brass</span></span><Progress label={`${s.name} murrum removed`} value={p?.excavated_brass ?? 0} max={pit} /></span>}
+                    {s.site_type !== "Excavation Only" && <span><span className="mb-1.5 flex justify-between text-sm"><span>Material delivered</span><span className="tabular-nums">{n1(p?.delivered_brass ?? 0)} / {n1(s.target_brass)} brass</span></span><Progress label={`${s.name} material delivered`} value={p?.delivered_brass ?? 0} max={s.target_brass} /></span>}
+                    {pit > 0 && s.site_type !== "Material Supply Only" && <span><span className="mb-1.5 flex justify-between text-sm"><span>Murrum removed</span><span className="tabular-nums">{n1(p?.excavated_brass ?? 0)} / {n1(pit)} brass</span></span><Progress label={`${s.name} murrum removed`} value={p?.excavated_brass ?? 0} max={pit} /></span>}
                   </span>
                 </Link>
               </li>

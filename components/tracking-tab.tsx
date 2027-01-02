@@ -7,7 +7,7 @@ import { fmtTime, n1, shortDuration } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { LatLng, Site, Vehicle, VehicleStatus } from "@/lib/types";
 import { q, useData, useNow } from "./hooks";
-import { useDemoMode } from "./providers";
+import { useIsDemo } from "./providers";
 import { useRoad } from "./use-road";
 import { Badge, Banner, Button, Card, Empty, Field, Plate, Select, Waiting } from "./ui";
 
@@ -22,6 +22,7 @@ type Sim = { playing: boolean; km: number; queue: number; haltedAt: number | nul
 const START: Sim = { playing: false, km: 0, queue: 0, haltedAt: null, speed: 0, outAt: null };
 
 export function TrackingTab({ vehicles }: { vehicles: Vehicle[] }) {
+  const demo = useIsDemo();
   const { data: sites, error, reload } = useData("tracking-sites", async () => (await q<Site[]>(db().from("sites").select("*").eq("status", "Active").order("created_at"))).filter((s) => siteRoute(s)), 30_000);
   const live = useData("tracking", () => q<VehicleStatus[]>(db().from("vehicle_status").select("*")), 1500);
   const [vehicleId, setVehicleId] = useState("");
@@ -36,7 +37,7 @@ export function TrackingTab({ vehicles }: { vehicles: Vehicle[] }) {
   const site = data.sites.find((s) => s.id === siteId) ?? data.sites[0];
   if (!vehicle) return <Empty>Add a vehicle first, then track it here.</Empty>;
   if (!site) return <Empty>No active site has map coordinates. Edit a site and fill in its crusher and site coordinates.</Empty>;
-  const mode = choice ?? (sending.some((s) => s.vehicle_id === vehicle.id) ? "live" : "sim");
+  const mode = choice ?? (sending.some((s) => s.vehicle_id === vehicle.id) || !demo ? "live" : "sim");
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
@@ -50,7 +51,7 @@ export function TrackingTab({ vehicles }: { vehicles: Vehicle[] }) {
 }
 
 function Tracker({ vehicle, site, mode, status, vehicles }: { vehicle: Vehicle; site: Site; mode: "sim" | "live"; status: VehicleStatus[]; vehicles: Vehicle[] }) {
-  const [demo] = useDemoMode();
+  const demo = useIsDemo();
   const now = useNow();
   const { haltMs } = thresholds(demo);
   const drawn = siteRoute(site)!;
@@ -129,7 +130,7 @@ function Tracker({ vehicle, site, mode, status, vehicles }: { vehicle: Vehicle; 
         </div>}
         <Telemetry items={kpis} />
         <RouteMap route={route} real={real} crusher={site.crusher_name} site={site.name} truck={position} heading={heading} halted={!!haltedSince} label={vehicle.plate} />
-        <p className="mt-2 text-sm text-muted">{isSim ? `Simulated trip at ${TIME_LAPSE}× speed.` : !live ? "No position received. Open GPS Tracker on the driver's phone, choose this vehicle and start tracking." : `Last position ${fmtTime(live.updated_at)}.${online ? "" : " The phone has stopped sending."}`} {road === "failed" && "Couldn't load the real road, so the dashed line is approximate. "}{outAt && `Out from crusher at ${fmtTime(outAt)}. `}Mileage {n1(vehicle.mileage_kmpl)} km/L.</p>
+        <p className="mt-2 text-sm text-muted">{isSim ? `Simulated trip at ${TIME_LAPSE}× speed.` : !live ? "No position received yet. Start GPS Tracker on the driver's phone." : `Last position ${fmtTime(live.updated_at)}.${online ? "" : " The phone has stopped sending."}`} {road === "failed" && "Couldn't load the real road, so the dashed line is approximate. "}{outAt && `Out from crusher at ${fmtTime(outAt)}. `}Mileage {n1(vehicle.mileage_kmpl)} km/L.</p>
       </Card>
     </>
   );

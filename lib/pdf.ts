@@ -3,7 +3,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { amount2, amountInWords, dmy, fmtDate, fmtDateTime, fmtMonth, fmtTime, n1, qty, shortDuration } from "@/lib/format";
 import { groupItems } from "@/lib/invoice";
-import type { Bill, Client, Company, Load, MonthlyReport, Site } from "@/lib/types";
+import type { Bill, Client, Company, ExcavatorDay, Load, MonthlyReport, Site } from "@/lib/types";
 
 type RGB = [number, number, number];
 const INK: RGB = [23, 25, 28];
@@ -47,7 +47,8 @@ function picture(doc: jsPDF, p: Picture | null | undefined, x: number, y: number
 function header(doc: jsPDF, c: Issuer, title: string, right: string[]): number {
   const w = doc.internal.pageSize.getWidth();
   const logo = picture(doc, c.logo, M, 10, 34, 20), x = M + (logo ? logo + 4 : 0);
-  const textW = w - M - 52 - x;
+  // The title on the right keeps its own space, however long the company name is.
+  const textW = w - M - Math.max(52, doc.setFont("helvetica", "bold").setFontSize(13).getTextWidth(safe(title)) + 6) - x;
   const name = heading(doc.setTextColor(...INK), safe(issuerName(c)), textW, 15, 11);
   doc.text(name, x, 15);
   let y = 15 + (name.length - 1) * 6 + 5;
@@ -77,7 +78,6 @@ export function challanPdf(c: Issuer, load: Load, capacity: number, site: Site, 
   const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "landscape" });
   const w = doc.internal.pageSize.getWidth();
   const top = header(doc, c, "DELIVERY CHALLAN", []);
-  const where = load.camera_id ?? site.camera_id ?? "GATE";
   autoTable(doc, {
     startY: top + 4, margin: { left: M, right: M }, tableWidth: snapshot ? w - 2 * M - 62 : w - 2 * M, theme: "plain",
     styles: { font: "helvetica", fontSize: 10, cellPadding: 1.55, textColor: INK },
@@ -86,16 +86,33 @@ export function challanPdf(c: Issuer, load: Load, capacity: number, site: Site, 
       ["Challan No.", load.challan_no], ["Date / Time", `${fmtDate(load.entry_at)}, ${fmtTime(load.entry_at)}`],
       ["Vehicle", `${load.plate} · ${qty(capacity)} brass`], ["Material", load.material], ["Quantity", `${qty(load.brass)} brass`],
       ["Delivered To", [site.name, site.location].filter(Boolean).join("\n")], ["Client", client?.name ?? "-"],
-      // Only a plate a camera really read is called a camera match.
-      ["Gate Scan", load.confidence != null ? `AI Gate Camera — ${where} (${Math.round(load.confidence * 100)}% match)` : `Manual entry — ${where}`],
     ].map((r) => r.map(safe)),
   });
   picture(doc, snapshot, w - M, top + 6, 58, 50, true);
-  const y = 128;
+  return signatures(doc, "Driver's Signature");
+}
+
+function signatures(doc: jsPDF, left: string): Buffer {
+  const w = doc.internal.pageSize.getWidth(), y = 128;
   doc.setDrawColor(...GREY).line(M, y, M + 50, y).line(w - M - 50, y, w - M, y);
-  doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY).text("Driver's Signature", M, y + 4.5).text("Site Receiver's Signature", w - M, y + 4.5, { align: "right" });
+  doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY).text(left, M, y + 4.5).text("Site Receiver's Signature", w - M, y + 4.5, { align: "right" });
   doc.setFontSize(6.5).text(POWERED, w / 2, 144, { align: "center" });
   return out(doc);
+}
+
+/** A5 landscape daily challan for one excavator. Hours only, never the rate. */
+export function excavatorChallanPdf(c: Issuer, d: ExcavatorDay, site: Site, client: Client | null): Buffer {
+  const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "landscape" });
+  const top = header(doc, c, "EXCAVATOR CHALLAN", []);
+  autoTable(doc, {
+    startY: top + 4, margin: { left: M, right: M }, theme: "plain",
+    styles: { font: "helvetica", fontSize: 10, cellPadding: 1.55, textColor: INK }, columnStyles: { 0: { cellWidth: 36, textColor: GREY } },
+    body: [
+      ["Challan No.", d.challan_no], ["Date", fmtDate(d.work_date)], ["Machine", d.machine_name], ["Size / Attachment", `Poclain ${d.poclain_size} · ${d.attachment}`],
+      ["Hours Worked", `${qty(d.hours_worked)} hours`], ["Operator", d.operator || "-"], ["Site", [site.name, site.location].filter(Boolean).join("\n")], ["Client", client?.name ?? "-"],
+    ].map((r) => r.map(safe)),
+  });
+  return signatures(doc, "Operator's Signature");
 }
 
 /** A4 tax invoice: one bordered black-on-white grid. */
@@ -150,7 +167,7 @@ export function billPdf(c: Issuer, bill: Bill, site: Site, client: Client, print
   let sr = 0;
   const rows = groupItems(bill.items).map((r) => [
     r.first ? String(++sr) : "", r.first ? safe(r.item.description.toUpperCase()) : "", r.item.date ? dmy(r.item.date) : "", safe(r.item.challan_no),
-    `${qty(r.item.quantity)} BRASS`, amount2(r.item.rate), amount2(Math.round(r.item.quantity * r.item.rate * 100) / 100),
+    `${qty(r.item.quantity)} ${r.item.unit ?? "BRASS"}`, amount2(r.item.rate), amount2(Math.round(r.item.quantity * r.item.rate * 100) / 100),
   ]);
   autoTable(doc, {
     ...base, styles: { ...base.styles, cellPadding: { horizontal: 1.8, vertical: 1.05 } }, startY: endY(doc), columnStyles, rowPageBreak: "avoid",

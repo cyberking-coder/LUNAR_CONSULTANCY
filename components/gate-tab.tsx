@@ -7,8 +7,9 @@ import { fmtDateTime, n1 } from "@/lib/format";
 import { db } from "@/lib/supabase/client";
 import type { Load, Site, Vehicle } from "@/lib/types";
 import { api, ApiError, q, useData } from "./hooks";
+import { MonitorPill } from "./monitor-pill";
 import { MaterialTag, useMaterials } from "./materials";
-import { useDemoMode, useToast } from "./providers";
+import { useIsDemo, useToast } from "./providers";
 import { Badge, btnClass, Button, Card, Confirm, Empty, Field, Input, NumberInput, Plate, Select, Table, Waiting } from "./ui";
 
 const PAGE = 25;
@@ -28,7 +29,7 @@ export function GateTab({ site, onChange }: { site: Site; onChange: () => void }
   return (
     <div className="space-y-4">
       <Card title="Gate camera" action={<Link href={`/gate-camera?site=${site.id}`} className={btnClass("primary", true)}><Camera size={16} /> Open gate camera</Link>}>
-        <p><span className="font-mono font-semibold">{site.camera_id ?? "No camera ID"}</span> <span className="text-muted">{site.camera_stream_url ? `reads ${site.camera_stream_url.replace(/\/\/[^/@]*@/, "//")}` : "has no stream address yet. Add one with Edit site to use a CCTV or phone stream."}</span></p>
+        <p className="flex flex-wrap items-center gap-3"><MonitorPill site={site} /><span className="text-muted">{site.camera_stream_url ? site.camera_label || "Camera saved" : "No camera saved. Add one with Edit site."}</span></p>
       </Card>
       <ScanPanel site={site} vehicles={data.vehicles} camera={site.camera_id ?? undefined} onDone={refresh} />
       <LoadsTable loads={data.loads.slice(0, limit)} onDone={refresh} />
@@ -38,7 +39,7 @@ export function GateTab({ site, onChange }: { site: Site; onChange: () => void }
 }
 
 function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: Vehicle[]; camera?: string; onDone: () => void }) {
-  const [demo] = useDemoMode();
+  const demo = useIsDemo();
   const { supply } = useMaterials();
   const toast = useToast();
   const [plate, setPlate] = useState(vehicles[0]?.plate ?? "");
@@ -52,12 +53,12 @@ function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: V
   async function scan(p: string, m: string, b: string) {
     setBusy(true);
     try {
-      const r = await api<ScanResult>("/api/anpr/scan", "POST", { plateNumber: p, materialType: m || undefined, brass: b ? Number(b) : undefined, siteId: site.id, cameraId: camera, demoMode: demo });
+      const r = await api<ScanResult>("/api/anpr/scan", "POST", { plateNumber: p, materialType: m || undefined, brass: b ? Number(b) : undefined, siteId: site.id, cameraId: camera });
       setLast(r); setBrass(""); onDone();
       toast(`${r.plateNumber} unloaded ${n1(r.brass)} brass of ${r.material}`);
       r.warnings.forEach((w) => toast(w, "error"));
     } catch (e) {
-      toast(e instanceof ApiError && e.code === "UNKNOWN_VEHICLE" ? `${p} isn't in Vehicle Master. Enter its load in brass to record it.` : (e as Error).message, "error");
+      toast(e instanceof ApiError && e.code === "UNKNOWN_VEHICLE" ? `${p} isn't in Vehicle Details. Enter its load in brass to record it.` : (e as Error).message, "error");
     } finally { setBusy(false); }
   }
   const random = () => {
@@ -66,7 +67,7 @@ function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: V
   };
 
   return (
-    <Card title="Simulate CCTV Plate Scan" action={demo && vehicles.length > 0 && site.status === "Active" && <Button small onClick={random} busy={busy}><Shuffle size={16} /> Random truck</Button>}>
+    <Card title={demo ? "Simulate CCTV Plate Scan" : "Add a truck by hand"} action={demo && vehicles.length > 0 && site.status === "Active" && <Button small onClick={random} busy={busy}><Shuffle size={16} /> Random truck</Button>}>
       {site.status !== "Active" ? <p className="text-muted">This site is {site.status.toLowerCase()}, so its gate is closed. Set the status to Active to record loads.</p> : <>
         <div className="grid gap-5 lg:grid-cols-[1fr_17rem]">
           <form className="grid content-start gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void scan(plate, material, vehicle ? "" : brass); }}>
@@ -75,11 +76,11 @@ function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: V
             </div>
             <Field label="Number plate" hint={plate && !normal ? "Enter a full plate, for example MH 12 CT 0705" : undefined}><Input value={plate} onChange={(e) => setPlate(e.target.value)} required autoCapitalize="characters" spellCheck={false} /></Field>
             <Field label="Unloading material"><Select value={material} onChange={(e) => setMaterial(e.target.value)} options={[{ value: "", label: vehicle ? `${vehicle.default_material} (vehicle default)` : "First in the list" }, ...supply.map((m) => ({ value: m, label: m }))]} /></Field>
-            {normal && !vehicle && <Field label="Load (brass)" wide hint="This truck isn't in Vehicle Master, so its capacity isn't known."><NumberInput value={brass} min={0.1} max={50} required onChange={(e) => setBrass(e.target.value)} /></Field>}
-            <Button type="submit" kind="primary" busy={busy} disabled={!normal} className="sm:col-span-2"><Cctv size={18} /> {busy ? "Scanning…" : "Scan plate"}</Button>
+            {normal && !vehicle && <Field label="Load (brass)" wide hint="This truck isn't in Vehicle Details, so its capacity isn't known."><NumberInput value={brass} min={0.1} max={50} required onChange={(e) => setBrass(e.target.value)} /></Field>}
+            <Button type="submit" kind="primary" busy={busy} disabled={!normal} className="sm:col-span-2"><Cctv size={18} /> {busy ? "Saving…" : demo ? "Scan plate" : "Save load"}</Button>
           </form>
           <div className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-sm border border-line bg-bg p-4 text-center">
-            <span className="text-sm text-muted">{camera ?? "Gate camera"}</span>
+            <span className="text-sm text-muted">{site.camera_label || "Gate camera"}</span>
             <Plate big>{normal ?? "– – – –"}</Plate>
             <span className="text-sm">{vehicle ? `${n1(vehicle.capacity_brass)} brass · ${material || vehicle.default_material}` : normal ? "Not registered" : "Waiting for a plate"}</span>
           </div>
@@ -91,7 +92,7 @@ function ScanPanel({ site, vehicles, camera, onDone }: { site: Site; vehicles: V
             <BillButton loadId={last.loadId} />
           </div>
         )}
-        <p className="mt-4 text-sm text-muted">{demo ? "Demo Mode is on: the 60-second repeat-scan block is off for this panel." : "The same plate is ignored if it is scanned again within 60 seconds."}</p>
+        <p className="mt-4 text-sm text-muted">{demo ? "In the demo the same truck can be scanned again straight away." : "The same plate is refused if it is saved again within 60 seconds."}</p>
       </>}
     </Card>
   );
@@ -106,7 +107,7 @@ function LoadsTable({ loads, onDone }: { loads: Load[]; onDone: () => void }) {
   const [saving, setSaving] = useState("");
   return (
     <Card title="Inbound loads">
-      {!loads.length ? <Empty>No trucks yet. Scan a plate above to record the first load.</Empty> : (
+      {!loads.length ? <Empty>No trucks yet. Add one above to record the first load.</Empty> : (
         <Table head={["Entry time", "Vehicle", "Material", "Brass", "Challan", "Bill", ""]}>
           {loads.map((l) => (
             <tr key={l.id}>

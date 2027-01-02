@@ -6,7 +6,7 @@ Next.js 16, TypeScript, Tailwind CSS, Supabase, Framer Motion, Leaflet with Open
 
 ## Setup
 
-1. **Database.** In your Supabase project open **SQL Editor > New query**, paste all of `supabase/schema.sql`, and select **Run**. It creates the tables, security rules and demo data, and is safe to run again.
+1. **Database.** In your Supabase project open **SQL Editor > New query**, paste all of `supabase/schema.sql`, and select **Run**. It creates the tables and security rules, and is safe to run again.
 
 2. **Storage.** The same script creates the private `erp-files` bucket. Check under **Storage** that it is there. If not, select **New bucket**, name it `erp-files`, and leave **Public** off. The folders `challans`, `bills`, `monthly-reports`, `snapshots` and `branding` appear when the first file is saved.
 
@@ -18,16 +18,13 @@ Next.js 16, TypeScript, Tailwind CSS, Supabase, Framer Motion, Leaflet with Open
 
    Make up a long random `ANPR_WEBHOOK_SECRET`.
 
-4. **Install, then create your login.** It asks for a password:
+4. **Install:**
 
    ```bash
    npm install
-   npm run create-user -- LUNAR-01 "Your Name"
    ```
 
-   Add other logins in the ERP under **Logins & Materials**. Every login has full access. If you forget the password, run the command again to reset it.
-
-5. **Close public sign-ups.** In Supabase, under **Authentication > Sign In / Providers**, turn off **Allow new users to sign up**. (A stranger who signs up gets no access and sees nothing, but there is no reason to allow it.)
+5. **Close public sign-ups.** In Supabase, under **Authentication > Sign In / Providers**, turn off **Allow new users to sign up**. The ERP's own **Create Account** keeps working.
 
 6. **Start:**
 
@@ -35,15 +32,27 @@ Next.js 16, TypeScript, Tailwind CSS, Supabase, Framer Motion, Leaflet with Open
    npm run dev
    ```
 
-   Open http://localhost:3000 and sign in with `LUNAR-01`. For production use `npm run build`, then `npm start`.
+   Open http://localhost:3000. For production use `npm run build`, then `npm start`.
 
-7. **Fill in Company Profile** from the account menu: name, logo, address, GSTIN, bank details, CGST / SGST and the start of your invoice numbers. They print on every challan, invoice and report.
+7. **Choose how to enter:**
 
-**Without the command line**, create the user in Supabase under **Authentication > Users > Add user** with the email `lunar-01@lunar-erp.local` and *Auto Confirm* on. Then run this in the SQL Editor:
+   | Option | What it does |
+   | --- | --- |
+   | Sign In | User ID and password. The device stays signed in until Sign Out. |
+   | Create Account | Sets up a new company with its own empty workspace, then opens Company Profile. |
+   | Live Demo | Opens a private sample workspace (3 sites, 4 trucks, challans, bills). Removed after a day. Real accounts are never touched. |
 
-```sql
-update public.profiles set role = 'Admin', full_name = 'Your Name' where login_id = 'LUNAR-01';
+Each company sees only its own data. Anyone who can open your ERP address can create an account.
+
+**Forgot a password?** Run this on the computer with `.env.local`:
+
+```bash
+npm run create-user -- LUNAR-01 "Your Name"
 ```
+
+## Background video
+
+Save a royalty-free 1080p MP4 as `public/media/site-bg.mp4`. See [public/media](public/media/README.md). Without it, sign-in and home show a dark gradient.
 
 ## Phones
 
@@ -55,37 +64,32 @@ npm run dev:phone
 
 Then open `https://<laptop-ip>:3000` on the phone and accept the certificate warning. A deployed copy (for example on Vercel) already has https.
 
-## Automatic gate camera
+## Gate camera
 
-Open `/gate-camera` (account menu > Gate Camera), choose the site and the camera, and tap **Start camera**. Nothing opens until you tap.
+Each site has one camera, saved once under **Edit site > Site camera**. There are two ways to use it:
 
-| Camera | Use |
-| --- | --- |
-| Site CCTV Stream | The `http://` stream address saved on the site, such as a phone running IP Webcam. It is passed through the ERP server, so the computer running the ERP must be able to reach the camera. |
-| Phone Camera | Open the page on the phone. Uses the rear camera. |
-| Laptop Webcam | This computer's webcam |
+- **In the background:** the [camera bridge](anpr-bridge/README.md) watches every saved camera, with no browser open. It also times excavators.
+- **In the browser:** open **Gate Camera**, choose the site and tap **Start camera**. It uses the site's `http://` stream if there is one, otherwise this device's camera. Trucks are booked while the page is open, or use **Capture & Scan Plate** to check one first. No Python is needed.
 
-**Capture & Scan Plate** reads one picture and lets you check plate, capacity and material before the challan is made. You can also just leave the page open, and trucks are booked by themselves. It reads number plates inside the browser, so no Python is needed.
-
-1. A registered plate is read twice. Unregistered plates are reported, not booked.
-2. The camera watches for the material, for 20 seconds unless you change it.
-3. The load and its challan are saved with the truck, material, site, date, time and a photo.
-
-If the material isn't recognised, the truck's usual material is used and the load is labelled so you can check it.
+Only trucks in Vehicle Details are booked. If the material isn't recognised, the truck's usual material is used and the load is labelled so you can check it.
 
 **Teach it your materials first**, under **Logins & Materials > Material Photos**: at least 5 photos of each material and 5 of the empty gate, from the camera's usual position and in normal light. Recognition compares colour and grain, so similar-looking materials can be confused. Correct a load under its site's gate tab.
 
 The quantity is the truck's capacity from Vehicle Details. It is not measured.
 
-The Python program in [anpr-bridge](anpr-bridge/README.md) is optional, for RTSP cameras a browser can't open.
+## Sites and excavators
 
-## One camera per site
+Each site is **Material Supply Only**, **Excavation Only** or **Both**, and shows only what it needs.
 
-Each site has a **Camera ID** and a **stream address** under **Edit site > Gate camera**. A scan from that camera is booked to that site. The demo sites use `GATE-A`, `GATE-B` and `GATE-C`.
+On the **Excavator** tab set the size, attachment, operator and hourly rate. Each day worked becomes a daily challan with hours and no prices. Correct the hours in the table, or add a day by hand. The hours go into that site's monthly bill by themselves; today's wait until tomorrow.
+
+## GPS
+
+On the driver's phone open **GPS Tracker**, choose the truck and tap **Start**. The phone is then paired with that truck. A GPS device can send `{"deviceId", "lat", "lng", "speedKmh"}` to `/api/tracking/ping` with the device key, once its ID is saved on the vehicle.
 
 ## Monthly bills
 
-**Documents > Bills**, or **Monthly bill** on a site. Choose the site and month: every challan that isn't billed yet is listed. Correct anything in the table, then **Save & Print** or **Download PDF**. Saved invoices can be edited again. Trips you delete from an invoice become unbilled.
+**Documents > Bills**, or **Monthly bill** on a site. Choose the site and month: every truck challan and excavator day that isn't billed yet is listed. Correct anything in the table, then **Save & Print** or **Download PDF**. Saved invoices can be edited again. Trips you delete from an invoice become unbilled.
 
 ## Changing names, logins and lists
 
@@ -95,7 +99,8 @@ Each site has a **Camera ID** and a **stream address** under **Edit site > Gate 
 | User IDs, names, passwords | Account menu > Logins & Materials |
 | Materials, rates | Account menu > Logins & Materials > Materials & Rates |
 | Number plates and trucks | Vehicle Details |
-| Sites, location, area, cameras | Ongoing Sites |
+| Sites, type of work, location, cameras | Ongoing Sites |
+| Key for the camera bridge and GPS devices | Account menu > Logins & Materials > Devices |
 
 ## Updating
 
@@ -119,19 +124,13 @@ Then run all of `supabase/schema.sql` again in the SQL Editor. Your data is kept
 
 - Fill in Company Profile.
 - Check the rates and the CGST / SGST percentages with your accountant. The starting values are examples.
-- Demo clients, loads and bills are made up. Use a fresh Supabase project, and delete everything below `demo seed` in `schema.sql` except the `material_rates` lines.
 
 ## Gate scan API
 
 ```bash
 curl -X POST http://localhost:3000/api/anpr/scan \
   -H "x-api-key: $ANPR_WEBHOOK_SECRET" -H "content-type: application/json" \
-  -d '{"plateNumber":"MH12CT0705","materialType":"Crush Sand","cameraId":"GATE-A","confidence":0.94}'
+  -d '{"plateNumber":"MH12CT0705","materialType":"Crush Sand","site":"Site A","confidence":0.94}'
 ```
 
-The site comes from `cameraId`, or from `"site": "Site A"`. `materialType`, `confidence` and `snapshotBase64` (JPEG or PNG) are optional. Answers: `201` saved, `400` bad input, `401` wrong key, `409` scanned in the last 60 seconds, `422` unknown vehicle, site or camera, or a camera that belongs to another site.
-
-## Demo tips
-
-- Turn on **Demo Mode** on the home screen: halt alert after 10 seconds, idle alert after 15, repeat scans allowed, and one-click demo buttons.
-- Seeded expiry dates count from the day you ran the schema. Run `supabase/refresh-demo-dates.sql` on the morning of a demo to reset them.
+Use the key from **Logins & Materials > Devices**. `site` is the name or code. `materialType`, `confidence` and `snapshotBase64` (JPEG or PNG) are optional. Answers: `201` saved, `400` bad input, `401` wrong key, `409` scanned in the last 60 seconds, `422` unknown vehicle, site or camera, or a camera that belongs to another site.

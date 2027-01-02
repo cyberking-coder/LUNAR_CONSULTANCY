@@ -1,97 +1,108 @@
-# Phone camera bridge
+# Camera bridge
 
-Turns a phone into a number-plate camera for LUNAR ERP. It reads plates with OpenCV + EasyOCR, ignores the same plate for 60 seconds, takes a snapshot, and sends the truck to `POST /api/anpr/scan`.
+A Python program that watches every site camera in the background. **No browser needs to be open.** It gets the cameras from the ERP, so an address is typed only once, under **Edit site > Site camera**.
 
-## 1. Install (once)
+| It does | How |
+| --- | --- |
+| Books each truck | Reads the number plate (EasyOCR, whole picture) and ignores the same plate for 60 seconds |
+| Recognises the material | Compares the yard before and after the truck, and matches the new pile with your Material Photos |
+| Times the excavator | YOLO + ByteTrack find the machine. Movement inside its own box for 2 seconds means WORKING, stillness means IDLE. Passing trucks are left out |
 
-Python 3.10 or newer.
+There are no zones to draw and no colours to set.
+
+## Install (once)
+
+Python 3.10 or newer, on a computer that stays on and can reach the cameras and the ERP.
 
 ```bash
 cd anpr-bridge
-python3 -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
+python -m venv .venv
+source .venv/Scripts/activate
 pip install -r requirements.txt
 ```
 
-The install is large because EasyOCR needs PyTorch. The first run also downloads about 100 MB of reading models, so do a test run before the demo.
+On Mac or Linux the third line is `source .venv/bin/activate`. The install is large (PyTorch). The first run downloads about 130 MB more.
 
-## 2. Connect the phone
+If Windows says *"An Application Control policy has blocked this file"*, that PC doesn't allow PyTorch. Use another computer, or ask whoever manages the PC to allow it. Until then use the Gate Camera page in the browser, which needs no Python.
 
-The phone and the laptop must be on the same Wi-Fi.
+## Run
 
-| App | What to do | `--source` |
-| --- | --- | --- |
-| **IP Webcam** (Android) | Open the app, select *Start server*, note the address shown | `http://<phone-ip>:8080/video` |
-| **DroidCam** (Android, iPhone) | Open the app, note the WiFi IP and port | `http://<phone-ip>:4747/video` |
-| Laptop webcam, or DroidCam's desktop client | Nothing to do | `0` (or `1`, `2`) |
-
-Open the address in the laptop's browser first. If you see the picture there, the bridge will see it too.
-
-## 3. Run
-
-Start the ERP, then:
+1. In the ERP, give each site a stream address (`http://` or `rtsp://`).
+2. Copy the key from **Logins & Materials > Devices**. On the computer that runs the ERP, the first company doesn't need this: `ANPR_WEBHOOK_SECRET` in `.env.local` is used.
+3. Start it:
 
 ```bash
-python anpr_server.py --site "Site A" --camera "GATE-A" --source "http://192.168.1.20:8080/video"
+python anpr_server.py --erp-url http://localhost:3000 --api-key YOUR-KEY
 ```
 
-`--site` is the site's name or code in the ERP. `--camera` is the Camera ID saved on that site (Edit site, Gate camera). If the two don't belong together the ERP refuses the truck instead of booking it to the wrong site.
+New and changed cameras are picked up within 30 seconds. The ERP shows **Background Monitoring Active** for each camera that is sending a picture.
 
-### Several sites at once
+To save typing, put the settings in `anpr-bridge/.env`:
 
-Run one copy per site, each in its own terminal:
-
-```bash
-python anpr_server.py --site "Site A" --camera "GATE-A" --source "http://192.168.1.20:8080/video"
+```
+ERP_URL=https://your-erp-address
+ANPR_WEBHOOK_SECRET=your-key
 ```
 
+### Start with Windows
+
+`run-bridge.bat` runs the bridge, restarts it if it stops, and writes to `bridge.log`. In **Task Scheduler** choose *Create Task*, trigger *At startup*, action *Start a program*: `run-bridge.bat`. Select *Run whether user is logged on or not*.
+
+## The excavator model
+
+If `weights/construction.pt` exists it is used: any YOLO weights with the classes `excavator`, `dump_truck` and `truck`. Or choose a file with `--model`.
+
+Without it, the general pre-trained `yoloe-11s-seg` is used. In a small test on public photos it found machines that were fully in view and missed close-ups of only the cab or the arm. So place the camera where it sees **the whole excavator**, and compare the hours with your own record for the first days. Hours can be corrected on the site's Excavator tab.
+
+One excavator is timed per site: the first by name.
+
+- Out of view for 30 seconds: IDLE. Out of view for 10 minutes, or idle for an hour: OFF.
+- If the camera or the bridge stops, the hours stop too.
+
+## Try it
+
+One photo, nothing is sent:
+
 ```bash
-python anpr_server.py --site "Site B" --camera "GATE-B" --source "http://192.168.1.21:8080/video"
+python anpr_server.py --image truck.jpg
 ```
 
-```bash
-python anpr_server.py --site "Site C" --camera "GATE-C" --source "rtsp://user:password@192.168.1.64:554/stream1"
-```
-
-RTSP addresses from CCTV cameras work here, but not in a browser. A site must be Active to receive trucks.
-
-The API key is read from `ANPR_WEBHOOK_SECRET` in the ERP's `.env.local`. On another computer, pass `--api-key` and `--erp-url`.
-
-If you started the ERP with `npm run dev:phone`, use https:
+One site with this computer's webcam:
 
 ```bash
-python anpr_server.py --site "Site A" --camera "GATE-A" --source "http://192.168.1.20:8080/video" --erp-url https://localhost:3000 --insecure
-```
-
-Test without a camera or the ERP:
-
-```bash
-python anpr_server.py --image truck.jpg --dry-run
+python anpr_server.py --site "Site A" --source 0
 ```
 
 ## Options
 
 | Option | Default | Use |
 | --- | --- | --- |
-| `--site` | none | Site name or code, such as `"Site A"`. |
-| `--camera` | `GATE-A` if no site is given | Camera ID saved on the site. Without `--site`, it decides the site. New sites get `<site code>-GATE`. |
-| `--material` | vehicle default | `"Plaster Sand"`, `"Crush Sand"` or `"Metal 60mm"` |
-| `--cooldown` | `60` | Seconds to ignore a repeat plate. The ERP applies its own 60 seconds as well. |
-| `--confirm` | `2` | Matching reads in a row before sending |
-| `--min-confidence` | `0.35` | Raise it if wrong plates get through |
-| `--no-window` | off | No preview window |
+| `--site` | all | Only this site (name or code) |
+| `--source` | saved address | With `--site`: another stream address or webcam number |
+| `--model` | `weights/construction.pt` | YOLO weights |
+| `--cooldown` | `60` | Seconds to ignore the same plate |
+| `--confirm` | `2` | Matching reads before a truck is booked |
+| `--min-confidence` | `0.35` | Plates. Raise it if wrong plates get through |
+| `--detect-confidence` | `0.25` | Excavators and trucks |
+| `--motion` | `0.015` | Share of the excavator's box that must change. Raise it if a still machine counts as working |
+| `--debounce` | `2` | Seconds before WORKING / IDLE changes |
+| `--dry-run` | off | Watch, but send nothing |
+| `--insecure` | off | Accept the certificate of `npm run dev:phone` |
+| `--gpu` | off | Use an NVIDIA GPU |
 
-## For a toy-truck demo
+## Camera addresses
 
-- Print the plate in a bold, plain font, black on yellow or white. It should fill at least a fifth of the picture's width.
-- Use one of the registered plates, such as `MH 12 CT 0705`. An unregistered plate is logged but creates no load, because its capacity isn't known.
-- Avoid glare, and hold the truck still for a few seconds. Reading takes a few seconds per frame on a laptop without a GPU.
+| Camera | Address |
+| --- | --- |
+| CCTV | `rtsp://user:password@192.168.1.64:554/stream1`, see its manual |
+| IP Webcam (Android) | `http://<phone-ip>:8080/video` |
+| DroidCam | `http://<phone-ip>:4747/video` |
 
 ## If it doesn't work
 
 | Message | Fix |
 | --- | --- |
-| `can't open ...` | Check the phone app is running and both devices share a Wi-Fi network. Guest networks often block this. |
-| `Wrong x-api-key` | The key must match `ANPR_WEBHOOK_SECRET`. Restart the ERP after changing it. |
-| `already scanned` | Normal. Wait 60 seconds or use another truck. |
-| `is not in Vehicle Master` | Add the truck under Vehicle Details, or check the plate was read correctly. |
+| `can't open ...` | Check the address, and that this computer is on the camera's network |
+| `Wrong x-api-key` | Copy the key again from Logins & Materials > Devices |
+| `No active site has a saved camera yet` | Add the address under Edit site |
+| `is not in Vehicle Details` | Add the truck, or check that the plate was read correctly |

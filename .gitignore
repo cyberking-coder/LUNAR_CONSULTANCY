@@ -45,6 +45,9 @@ next-env.d.ts
 /certificates
 __pycache__/
 .venv/
+/anpr-bridge/bridge.log
+/anpr-bridge/snapshots
+/anpr-bridge/weights/*.pt
 
 # copied from node_modules by npm install
 /public/ocr
